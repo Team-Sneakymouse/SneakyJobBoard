@@ -1,7 +1,8 @@
 package net.sneakyjobboard.advert
 
-import me.clip.placeholderapi.PlaceholderAPI
+import net.sneakyjobboard.JobBoardSettings
 import net.sneakyjobboard.SneakyJobBoard
+import net.sneakyjobboard.util.DisplayStrings
 import net.sneakyjobboard.JobBoardEffects
 import net.sneakyjobboard.ToastIcon
 import net.sneakyjobboard.util.ItemModelUtility
@@ -118,7 +119,7 @@ class AdvertManager : Listener {
      */
     private fun cleanupExpiredInvitations() {
         val now = System.currentTimeMillis()
-        val expireDuration = SneakyJobBoard.getInstance().config.getLong("invitation-expire-duration", 300000)
+        val expireDuration = JobBoardSettings.INVITATION_EXPIRE_MILLIS
         invitations.values.removeIf { (now - it.startTime) >= expireDuration }
     }
 
@@ -169,15 +170,8 @@ data class Invitation(
 ) {
     val id: String = UUID.randomUUID().toString()
     val startTime: Long = System.currentTimeMillis()
-    private val posterString = if (SneakyJobBoard.isPapiActive()) PlaceholderAPI.setPlaceholders(
-        inviter,
-        SneakyJobBoard.getInstance().getConfig().getString("poster-string") ?: "&eFrom: &b[playerName]"
-    ).replace("[playerName]", inviter.name) else (SneakyJobBoard.getInstance().getConfig().getString("poster-string")
-        ?: "&eFrom: &b[playerName]").replace("[playerName]", inviter.name)
-    private var displayStringLocation =
-        (SneakyJobBoard.getInstance().getConfig().getString("database-location") ?: "[x],[y],[z]").replace(
-            "[x]", location.blockX.toString()
-        ).replace("[y]", location.blockY.toString()).replace("[z]", location.blockZ.toString())
+    private val posterString = DisplayStrings.poster(inviter, inviter.name)
+    private val displayStringLocation = DisplayStrings.location(inviter, location)
 
     /**
      * Creates an ItemStack representing this invitation in the UI.
@@ -197,7 +191,7 @@ data class Invitation(
 
         // Calculate time remaining
         val now = System.currentTimeMillis()
-        val expireDuration = SneakyJobBoard.getInstance().config.getLong("invitation-expire-duration", 300000)
+        val expireDuration = JobBoardSettings.INVITATION_EXPIRE_MILLIS
         val progress = (now - startTime).toDouble() / expireDuration.toDouble()
         val barLength = 10
         val filledBars = (barLength * (1.0 - progress)).toInt().coerceIn(0, barLength)
@@ -225,11 +219,7 @@ class Advert(
     var recordID = ""
     var name: String = category?.name ?: ""
     var description: String = category?.description ?: ""
-    var posterString: String = if (SneakyJobBoard.isPapiActive()) PlaceholderAPI.setPlaceholders(
-        player,
-        SneakyJobBoard.getInstance().getConfig().getString("poster-string") ?: "&eFrom: &b[playerName]"
-    ).replace("[playerName]", player.name) else (SneakyJobBoard.getInstance().getConfig().getString("poster-string")
-        ?: "&eFrom: &b[playerName]").replace("[playerName]", player.name)
+    var posterString: String = DisplayStrings.poster(player, player.name)
     var iconMaterial: Material? = null
     /** Item model shown on [iconMaterial]; null falls back to the category's icon model. */
     var iconItemModel: NamespacedKey? = null

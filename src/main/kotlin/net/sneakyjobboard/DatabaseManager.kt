@@ -4,17 +4,14 @@ import com.sneakydb.SneakyDBProvider
 import com.destroystokyo.paper.ClientOption
 import com.google.gson.Gson
 import com.google.gson.JsonObject
-import me.clip.placeholderapi.PlaceholderAPI
-import com.sneakyutils.util.TextUtility
 import net.sneakyjobboard.job.Job
-import net.sneakyjobboard.job.JobHistoryInventoryHolder
 import net.sneakyjobboard.advert.Advert
+import net.sneakyjobboard.util.DisplayStrings
 import net.sneakyjobboard.util.ItemModelUtility
 import net.sneakyjobboard.util.LegacyItemModels
 import org.bukkit.Bukkit
 import org.bukkit.Material
 import org.bukkit.NamespacedKey
-import org.bukkit.entity.Player
 import java.awt.Graphics2D
 import java.awt.Image
 import java.awt.image.BufferedImage
@@ -30,7 +27,7 @@ class DatabaseManager(
     migration: java.util.concurrent.CompletableFuture<Int>,
     private val store: JobBoardRepository = JobBoardRepository(
         SneakyDBProvider.getApi(),
-        SneakyJobBoard.getInstance().config.getString("database-schema", "lom")!!,
+        JobBoardSettings.DATABASE_SCHEMA,
         Bukkit.getPort(),
         migration,
     ),
@@ -41,7 +38,6 @@ class DatabaseManager(
     private val gson = Gson()
     private val boot = ManagementFactory.getRuntimeMXBean().startTime
     @Volatile private var closed = false
-    private val historyRequests = mutableMapOf<UUID, Long>()
     private val advertRequests = mutableMapOf<UUID, Long>()
     private var sequence = 0L
     private val locallyEndedJobs = mutableSetOf<String>()
@@ -136,34 +132,6 @@ class DatabaseManager(
             }
         }
     }
-    fun getJobHistory(player: Player, durationMillis: Long) {
-        if (closed) return
-        val request = ++sequence
-        historyRequests[player.uniqueId] = request
-        val name = player.name
-        store.history(name).whenComplete { rows, error ->
-            if (error != null) report("job history") else main {
-                if (!player.isOnline || Bukkit.getPlayer(player.uniqueId) !== player || historyRequests[player.uniqueId] != request) return@main
-                val jobs = mutableListOf<Job>()
-                val seen = mutableSetOf<List<String>>()
-                for (raw in rows) {
-                    if (jobs.size >= 9) break
-                    val row = gson.toJsonTree(raw).asJsonObject
-                    if (!owns(row)) continue
-                    val categoryName = value(row, "category") ?: continue
-                    val nameValue = value(row, "name") ?: continue
-                    val description = value(row, "description") ?: continue
-                    val tracking = bool(row, "tracking")
-                    if (!seen.add(listOf(categoryName, nameValue, description, tracking.toString()))) continue
-                    val categories = SneakyJobBoard.getJobCategoryManager().getJobCategories().values
-                    val category = categories.find { it.name == categoryName } ?: categories.firstOrNull() ?: continue
-                    jobs.add(Job(category, player, player.location, durationMillis, tracking).apply { this.name = nameValue; this.description = description })
-                }
-                if (jobs.isEmpty()) player.sendMessage(TextUtility.convertToComponent("&4You do not have a job posting history."))
-                else player.openInventory(JobHistoryInventoryHolder(jobs).inventory)
-            }
-        }
-    }
     private fun advertData(advert: Advert): Map<String, Any> = linkedMapOf(
         "uuid" to advert.uuid, "category" to (advert.category?.name ?: ""), "posteruuid" to advert.player.uniqueId.toString(),
         "posterDisplayString" to advert.posterString, "name" to advert.name, "description" to advert.description,
@@ -244,7 +212,7 @@ class DatabaseManager(
         }
         return StoredIcon(model, store.hasAdvertItemModelColumn())
     }
-    override fun close() { closed = true; store.close(); historyRequests.clear(); advertRequests.clear(); locallyEndedJobs.clear(); locallyDeletedAdverts.clear() }
+    override fun close() { closed = true; store.close(); advertRequests.clear(); locallyEndedJobs.clear(); locallyDeletedAdverts.clear() }
     private fun parseStoredLocation(text: String): org.bukkit.Location? {
         val world = Regex("name=([^}]+)").find(text)?.groupValues?.get(1)?.let { Bukkit.getWorld(it) } ?: return null
         fun coordinate(name: String) = Regex("$name=([-\\d.]+)").find(text)?.groupValues?.get(1)?.toDoubleOrNull()
@@ -254,24 +222,8 @@ class DatabaseManager(
     private fun createJobDataMap(job: Job): Map<String, Any> {
         val poster = requireNotNull(job.player)
 
-        // Poster display string
-        var displayStringPoster = (SneakyJobBoard.getInstance().getConfig().getString("database-poster")
-            ?: "[playerName]").replace("[playerName]", poster.name)
-
-        if (SneakyJobBoard.isPapiActive()) {
-            displayStringPoster = PlaceholderAPI.setPlaceholders(poster, displayStringPoster)
-        }
-
-        // Location display string
-        var displayStringLocation =
-            (SneakyJobBoard.getInstance().getConfig().getString("database-location") ?: "[x],[y],[z]").replace(
-                "[x]", job.location.blockX.toString()
-            ).replace("[y]", job.location.blockY.toString()).replace("[z]", job.location.blockZ.toString())
-
-        if (SneakyJobBoard.isPapiActive()) {
-            displayStringLocation =
-                PlaceholderAPI.setPlaceholders(poster, displayStringLocation).replace("none", "Moonwell Pass")
-        }
+        val displayStringPoster = DisplayStrings.databasePoster(poster)
+        val displayStringLocation = DisplayStrings.location(poster, job.location)
 
         val faceIconBase64 = DEFAULT_ICON
 

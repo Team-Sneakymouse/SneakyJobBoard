@@ -1,5 +1,6 @@
 package net.sneakyjobboard.advert
 
+import net.sneakyjobboard.JobBoardSettings
 import net.sneakyjobboard.SneakyJobBoard
 import net.sneakyjobboard.commands.CommandListAdvert
 import net.sneakyjobboard.util.ItemModelUtility
@@ -8,7 +9,6 @@ import com.sneakyutils.util.TextUtility
 import org.bukkit.Bukkit
 import org.bukkit.Material
 import org.bukkit.NamespacedKey
-import org.bukkit.configuration.ConfigurationSection
 import org.bukkit.entity.Player
 import org.bukkit.event.EventHandler
 import org.bukkit.event.Listener
@@ -21,7 +21,7 @@ import org.bukkit.persistence.PersistentDataType
 
 /**
  * Manages the interface for selecting icons for advertisements.
- * Provides a paginated inventory of available icons based on configuration.
+ * Provides a paginated inventory of the icons in [JobBoardSettings.ADVERT_ICONS].
  *
  * @property category The category context for icon selection, if any
  * @property page The current page being displayed
@@ -41,8 +41,7 @@ class AdvertIconSelector(
     override fun getInventory(): Inventory = inventory
 
     private fun loadIcons() {
-        val iconsSection = SneakyJobBoard.getInstance().config.getConfigurationSection("advert-icons") ?: return
-        icons.addAll(readIcons(iconsSection))
+        icons.addAll(readIcons(JobBoardSettings.ADVERT_ICONS))
     }
 
     /**
@@ -116,20 +115,19 @@ class AdvertIconSelector(
         private val LEGACY_INTEGER_ENTRY = Regex("\\d{1,9}(-\\d{1,9})?")
 
         /**
-         * Reads the `advert-icons` section: each key is a carrier material and its list holds item-model ids.
+         * Reads the advert icon table: each carrier material maps to item-model ids shown on it.
          * Legacy integer entries (`5`, `"2001-2024"`) are still accepted and converted to the item model that
          * replaced them on that carrier.
          */
         internal fun readIcons(
-            iconsSection: ConfigurationSection,
+            table: Map<Material, List<String>>,
             legacy: LegacyItemModels = LegacyItemModels.bundled
         ): List<IconData> {
             val icons = mutableListOf<IconData>()
-            for (materialKey in iconsSection.getKeys(false)) {
-                val material = Material.matchMaterial(materialKey) ?: continue
-                val source = "advert-icons.$materialKey"
+            for ((material, entries) in table) {
+                val source = "advert icons ${material.name.lowercase()}"
 
-                for (entry in iconsSection.getStringList(materialKey)) {
+                for (entry in entries) {
                     val models = if (LEGACY_INTEGER_ENTRY.matches(entry)) {
                         val bounds = entry.split("-").map(String::toInt)
                         legacy.resolveRange(material, bounds.first(), bounds.last()).also {

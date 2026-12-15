@@ -1,6 +1,9 @@
 package net.sneakyjobboard.advert
 
+import net.sneakyjobboard.JobBoardSettings
 import net.sneakyjobboard.SneakyJobBoard
+import net.sneakyjobboard.util.ConfiguredCustomModelData
+import net.sneakyjobboard.util.ItemModelDefinition
 import net.sneakyjobboard.util.ItemModelUtility
 import com.sneakyutils.util.TextUtility
 import org.bukkit.Bukkit
@@ -14,7 +17,6 @@ import com.sneakyutils.util.DisplayOnlyInventoryHolder
 import org.bukkit.inventory.Inventory
 import org.bukkit.inventory.ItemStack
 import org.bukkit.persistence.PersistentDataType
-import org.bukkit.configuration.file.YamlConfiguration
 import org.bukkit.NamespacedKey
 
 /**
@@ -31,8 +33,9 @@ class AdvertBoardInterface private constructor(
         54,
         TextUtility.convertToComponent(category?.name?.let { "&6Adverts - $it" } ?: "&6Adverts"))
 
+    private val extraButtons: Map<Int, ItemStack> = extraButtons(player)
+
     init {
-        parseConfig(player)
         updateInventory()
     }
 
@@ -54,9 +57,7 @@ class AdvertBoardInterface private constructor(
         }
 
         // Add extra buttons
-        extraButtons.forEach { (slot, button) ->
-            button.itemStack?.let { inventory.setItem(slot, it) }
-        }
+        extraButtons.forEach { (slot, item) -> inventory.setItem(slot, item.clone()) }
 
         // Add navigation buttons
         addNavigationButtons()
@@ -197,8 +198,9 @@ class AdvertBoardInterface private constructor(
     }
 
     companion object {
-		private val extraButtons = mutableMapOf<Int, AdvertBoardButton>()
-	
+        /** Persistent-data key naming the [JobBoardSettings.ADVERT_BOARD_BUTTONS] entry a button item stands for. */
+        private val BUTTON_KEY = NamespacedKey("sneakyjobboard", "advert_board_button")
+
         /**
          * Opens the advertisement board interface for a player.
          * @param player The player to show the interface to
@@ -209,67 +211,27 @@ class AdvertBoardInterface private constructor(
             val ui = AdvertBoardInterface(category, page, player)
             player.openInventory(ui.inventory)
         }
-	
-		/**
-		 * Parses the configuration file to load extra button definitions.
-		 * Buttons can be configured with custom icons, commands, and display conditions.
-		 */
-		private fun parseConfig(player: Player) {
-			try {
-				val configFile = SneakyJobBoard.getConfigFile()
-				if (!configFile.exists()) {
-					throw IllegalStateException("config.yml not found")
-				}
 
-				val config = YamlConfiguration.loadConfiguration(configFile)
-				val advertBoardButtonsSection = config.getConfigurationSection("advert-board-extra-buttons") ?: return
+        /** Builds the extra buttons for [player], by slot. */
+        private fun extraButtons(player: Player): Map<Int, ItemStack> = JobBoardSettings.ADVERT_BOARD_BUTTONS.associate { button ->
+            button.slot to ItemStack(button.material).apply {
+                itemMeta = itemMeta?.also { meta ->
+                    meta.displayName(TextUtility.convertToComponent(button.name))
+                    meta.lore(mutableListOf(TextUtility.convertToComponent(button.description)))
+                    ItemModelUtility.applyModel(meta, ItemModelDefinition(
+                        button.itemModel?.let { ItemModelUtility.parseItemModel(it, "advert board button ${button.id}") },
+                        button.customModelData.map { ConfiguredCustomModelData.String(it) }
+                    ), player)
+                    meta.persistentDataContainer.set(BUTTON_KEY, PersistentDataType.STRING, button.id)
+                    if (button.name.isEmpty()) meta.setHideTooltip(true)
+                }
+            }
+        }
 
-				extraButtons.clear()
-
-				for (key in advertBoardButtonsSection.getKeys(false)) {
-					val slot = advertBoardButtonsSection.getInt("$key.slot")
-					val name = advertBoardButtonsSection.getString("$key.name") ?: key
-					val description = advertBoardButtonsSection.getString("$key.description") ?: key
-					val iconMaterialString = advertBoardButtonsSection.getString("$key.icon-material") ?: ""
-					val commandConsole = advertBoardButtonsSection.getString("$key.command-console")
-
-					val iconMaterial = Material.matchMaterial(iconMaterialString)
-
-					val itemStack = iconMaterial?.let {
-						ItemStack(it).apply {
-							itemMeta = itemMeta?.also { meta ->
-								meta.displayName(TextUtility.convertToComponent(name))
-								meta.lore(mutableListOf(TextUtility.convertToComponent(description)))
-								ItemModelUtility.applyConfiguredModel(meta, advertBoardButtonsSection, key, player)
-
-								commandConsole?.let { command ->
-									meta.persistentDataContainer.set(
-										NamespacedKey(SneakyJobBoard.getInstance(), "command_console"),
-										PersistentDataType.STRING,
-										command
-									)
-								}
-
-								if (name.isEmpty()) {
-									meta.setHideTooltip(true)
-								}
-							}
-						}
-					}
-
-					extraButtons[slot] = AdvertBoardButton(itemStack)
-				}
-			} catch (e: IllegalStateException) {
-				SneakyJobBoard.log("Error: ${e.message}")
-			} catch (e: Exception) {
-				SneakyJobBoard.log(
-					"An unexpected error occurred while loading advert board buttons: ${e.message}"
-				)
-			}
-		}
-
-		data class AdvertBoardButton(val itemStack: ItemStack?)
-	}
+        /** The button id stored on [item], if it is an advert board button. */
+        internal fun buttonId(item: ItemStack): String? =
+            item.itemMeta?.persistentDataContainer?.get(BUTTON_KEY, PersistentDataType.STRING)
+    }
 }
 
 /**
@@ -291,14 +253,15 @@ class AdvertBoardListener : Listener {
             SneakyJobBoard.getAdvertManager().IDKEY, PersistentDataType.STRING
         ) ?: ""
 
-        val command = clickedItem.itemMeta?.persistentDataContainer?.get(
-            NamespacedKey(SneakyJobBoard.getInstance(), "command_console"), 
-            PersistentDataType.STRING
-        )
+        // Only buttons in the board itself count; the command comes from the hard-coded table, never from the item.
+        val button = if (event.clickedInventory === event.inventory) {
+            AdvertBoardInterface.buttonId(clickedItem)?.let { id -> JobBoardSettings.ADVERT_BOARD_BUTTONS.find { it.id == id } }
+        } else null
+        val command = button?.let { it.consoleCommand ?: "" }
 
         when {
             command != null -> {
-                // Console command buttons. Runs as console: only config.yml buttons may carry command_console.
+                // Console command buttons from JobBoardSettings.ADVERT_BOARD_BUTTONS.
                 if (command.isEmpty()) return
                 player.closeInventory()
                 Bukkit.getScheduler().runTaskLater(SneakyJobBoard.getInstance(), Runnable {

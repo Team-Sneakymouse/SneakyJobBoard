@@ -1,9 +1,8 @@
 package net.sneakyjobboard.job
 
-import me.clip.placeholderapi.PlaceholderAPI
 import net.sneakyjobboard.SneakyJobBoard
 import net.sneakyjobboard.JobBoardEffects
-import net.sneakyjobboard.jobboard.JobBoard
+import net.sneakyjobboard.util.DisplayStrings
 import net.sneakyjobboard.util.ItemModelUtility
 import com.sneakyutils.util.TextUtility
 import org.bukkit.Bukkit
@@ -11,34 +10,28 @@ import org.bukkit.NamespacedKey
 import org.bukkit.event.EventHandler
 import org.bukkit.event.Listener
 import org.bukkit.event.player.PlayerJoinEvent
-import org.bukkit.entity.ItemDisplay
 import org.bukkit.entity.Player
-import org.bukkit.entity.TextDisplay
 import org.bukkit.inventory.ItemStack
 import org.bukkit.persistence.PersistentDataType
-import org.bukkit.util.Transformation
 import org.bukkit.Location
-import org.joml.Quaternionf
-import org.joml.Vector3f
 import java.util.*
 
 /**
- * Manages the lifecycle and operations of jobs in the system.
- * Handles job listing, unlisting, dispatching, and cleanup operations.
+ * Manages the lifecycle of listed jobs. Jobs are shown and posted through the SneakyMobile Job Board app, which calls
+ * this class by reflection (see README "Phone contract"): keep public names and signatures stable.
  */
 class JobManager : Listener {
 
     val IDKEY: NamespacedKey = NamespacedKey(SneakyJobBoard.getInstance(), "job_id")
 
     val jobs = mutableMapOf<String, Job>()
-    val pendingSpawns = mutableMapOf<JobBoard, MutableList<Job>>()
 
     /**
-     * Lists a new job in the system, spawning its display entities and scheduling cleanup.
-     * Also integrates with Dynmap if available.
+     * Lists a job and schedules its expiry.
      *
      * @param job The job to be listed
-     * @param sendToDatabase Whether to create a new PostgreSQL record (false when restoring)
+     * @param sendToDatabase Whether to create a new PostgreSQL record and play the "job listed" toast (false when
+     * restoring, and when the phone already wrote the record itself)
      */
     fun list(job: Job, sendToDatabase: Boolean = true) {
         if (sendToDatabase) {
@@ -48,57 +41,12 @@ class JobManager : Listener {
         }
         jobs[job.uuid] = job
 
-        // Spawn item displays
-        for (jobBoard in SneakyJobBoard.getJobBoardManager().jobBoards) {
-            if (jobBoard.mapLocation.chunk.isLoaded) {
-                jobBoard.spawnIcons(job)
-            } else {
-                val list = pendingSpawns.getOrDefault(jobBoard, mutableListOf())
-                list.add(job)
-                pendingSpawns[jobBoard] = list
-            }
-        }
-
-        // Add dynmap icon
-        if (SneakyJobBoard.isDynmapActive()) {
-            val jobLocation = job.location
-            val markerAPI = SneakyJobBoard.getInstance().markerAPI
-
-            val markerSet = markerAPI?.getMarkerSet("SneakyJobBoard") ?: run {
-                markerAPI?.createMarkerSet(
-                    "SneakyJobBoard", "SneakyJobBoard", null, false
-                ) ?: run {
-                    SneakyJobBoard.log("Failed to create a new marker set.")
-                    null
-                }
-            }
-
-            val icon = markerAPI?.getMarkerIcon(job.category.dynmapMapIcon)
-
-            val marker = markerSet?.createMarker(
-                job.uuid, job.name, jobLocation.world.name, jobLocation.x, jobLocation.y, jobLocation.z, icon, false
-            )
-
-            if (marker == null) {
-                SneakyJobBoard.log("Failed to create marker")
-            }
-        }
-
         // Play toast on all players (skip when restoring from PostgreSQL)
-		if (sendToDatabase && job.player != null) {
-			var displayStringLocation =
-				(SneakyJobBoard.getInstance().getConfig().getString("database-location") ?: "[x],[y],[z]").replace(
-					"[x]", job.location.blockX.toString()
-				).replace("[y]", job.location.blockY.toString()).replace("[z]", job.location.blockZ.toString())
-
-			if (SneakyJobBoard.isPapiActive()) {
-				displayStringLocation =
-					PlaceholderAPI.setPlaceholders(job.player, displayStringLocation).replace("none", "Moonwell Pass")
-			}
-
-			val vars = mapOf("category" to job.category.name, "location" to displayStringLocation)
-			for (player in job.location.world.players) {
-				JobBoardEffects.play(JobBoardEffects.JOB_LISTED, player, vars, job.category.toastIcon)
+        val poster = job.player
+        if (sendToDatabase && poster != null) {
+            val vars = mapOf("category" to job.category.name, "location" to DisplayStrings.location(poster, job.location))
+            for (player in job.location.world.players) {
+                JobBoardEffects.play(JobBoardEffects.JOB_LISTED, player, vars, job.category.toastIcon)
             }
         }
 
@@ -123,20 +71,6 @@ class JobManager : Listener {
     }
 
     /**
-     * Retrieves the last job listed by a specific player.
-     * @param player The player whose last job to find
-     * @return The player's most recently listed job, or null if none exists
-     */
-    fun getLastListedJob(player: Player): Job? {
-        for (job in jobs.values.reversed()) {
-            if (job.isOwnedBy(player)) {
-                return job
-            }
-        }
-        return null
-    }
-
-    /**
      * Rebinds restored jobs to their poster when they join.
      */
     @EventHandler
@@ -144,46 +78,18 @@ class JobManager : Listener {
         for (job in jobs.values) {
             if (job.player == null && job.posterName.equals(event.player.name, ignoreCase = true)) {
                 job.player = event.player
-                job.updateTextDisplays()
             }
         }
     }
 
     /**
-     * Finds a listed job by its name.
-     * @param name The name of the job to find (case-insensitive)
-     * @return The matching job, or null if not found
-     */
-    fun getJobByName(name: String): Job? {
-        return jobs.values.find { it.name.equals(name, ignoreCase = true) }
-    }
-
-    /**
-     * Cleans up all listed jobs and their associated entities.
-     * Called during plugin shutdown or reload.
+     * Removes all listed jobs locally. Called during plugin shutdown or reload.
      * PostgreSQL reconciliation handles old records on the next server boot;
      * shutdown/reload cleanup must not send API requests.
      */
     fun cleanup() {
-        val jobIdsToRemove = jobs.values.toList()
-        jobIdsToRemove.forEach { job ->
+        jobs.values.toList().forEach { job ->
             job.unlist("restart", syncToDatabase = false)
-        }
-
-        // Clean up dynmap markers
-        if (SneakyJobBoard.isDynmapActive()) {
-            val markerAPI = SneakyJobBoard.getInstance().markerAPI
-
-            val markerSet = markerAPI?.getMarkerSet("SneakyJobBoard") ?: run {
-                markerAPI?.createMarkerSet(
-                    "SneakyJobBoard", "SneakyJobBoard", null, false
-                ) ?: run {
-                    SneakyJobBoard.log("Failed to create a new marker set.")
-                    null
-                }
-            }
-
-            markerSet?.deleteMarkerSet()
         }
     }
 
@@ -198,33 +104,34 @@ class JobManager : Listener {
         val job = jobs[uuid] ?: return
         val poster = job.player
 
-		if (poster != null) {
-			val step = if (poster.isOnline) JobBoardEffects.DISPATCHED_SELF else JobBoardEffects.DISPATCHED_SELF_OFFLINE
-			JobBoardEffects.play(step, player, target = job.location)
-			JobBoardEffects.play(
-				JobBoardEffects.JOB_DISPATCHED_OTHER, poster, mapOf("accepter" to player.name), job.category.toastIcon
-			)
-		} else {
-			JobBoardEffects.play(JobBoardEffects.DISPATCHED_SELF, player, target = job.location)
-		}
+        if (poster != null) {
+            val step = if (poster.isOnline) JobBoardEffects.DISPATCHED_SELF else JobBoardEffects.DISPATCHED_SELF_OFFLINE
+            JobBoardEffects.play(step, player, target = job.location)
+            JobBoardEffects.play(
+                JobBoardEffects.JOB_DISPATCHED_OTHER, poster, mapOf("accepter" to player.name), job.category.toastIcon
+            )
+        } else {
+            JobBoardEffects.play(JobBoardEffects.DISPATCHED_SELF, player, target = job.location)
+        }
     }
 }
 
 /**
- * Represents a job listing in the system.
+ * Represents a job listing in the system. SneakyMobile constructs it by reflection through the 7-argument constructor
+ * `(category, player, location, durationMillis, tracking, persist, posterName)`.
  *
  * @property category The category this job belongs to
  * @property player The online player who created the job, when available
  * @property posterName The poster's name, used for ownership when player is offline at restore
  * @property durationMillis How long the job should remain listed (in milliseconds)
- * @property tracking Whether the job's location should track the player's movement
+ * @property tracking Stored with the job record; jobs no longer follow their poster (that was a map board feature)
  * @property persist Whether the job should be restored after a server restart
  */
 data class Job(
-    val category: JobCategory, 
+    val category: JobCategory,
     var player: Player?,
-	var location: Location,
-    var durationMillis: Long, 
+    var location: Location,
+    var durationMillis: Long,
     val tracking: Boolean,
     val persist: Boolean = false,
     val posterName: String? = player?.name
@@ -232,34 +139,20 @@ data class Job(
     var uuid = UUID.randomUUID().toString()
     var recordID = ""
     var startTime = 0L
-    val itemDisplays = mutableMapOf<JobBoard, ItemDisplay>()
-    val textDisplays = mutableMapOf<JobBoard, TextDisplay>()
 
-    /**
-     * The name of the job. Setting this value updates all display entities
-     * and Dynmap markers if enabled.
-     */
+    /** The name of the job. */
     var name: String = category.name
-        set(value) {
-            field = value
-            updateTextDisplays()
-        }
 
-    /**
-     * The description of the job. Setting this value updates all display entities.
-     */
+    /** The description of the job. */
     var description: String = category.description
-        set(value) {
-            field = value
-            updateTextDisplays()
-        }
-    private var posterString =
-		if (player == null && posterName == null) "&eFrom: &6The Grand Paladin Order"
-		else if (SneakyJobBoard.isPapiActive()) PlaceholderAPI.setPlaceholders(player, SneakyJobBoard.getInstance().getConfig().getString("poster-string") ?: "&eFrom: &b[playerName]").replace("[playerName]", posterName ?: player?.name ?: "Moonwell Pass")
-		else (SneakyJobBoard.getInstance().getConfig().getString("poster-string") ?: "&eFrom: &b[playerName]").replace("[playerName]", posterName ?: player?.name ?: "Moonwell Pass")
+
+    private val posterString =
+        if (player == null && posterName == null) "&eFrom: &6The Grand Paladin Order"
+        else DisplayStrings.poster(player, posterName ?: player?.name ?: "Moonwell Pass")
 
     /**
-     * Whether this job was listed by the given player.
+     * Whether this job was listed by the given player: the same online player, or a poster name equal to the player's
+     * account name (restored jobs only know the name).
      */
     fun isOwnedBy(player: Player): Boolean {
         return this.player == player || posterName.equals(player.name, ignoreCase = true)
@@ -282,7 +175,7 @@ data class Job(
     }
 
     /**
-     * Unlists this job from all platforms and cleans up associated entities.
+     * Unlists this job.
      * @param endReason The reason for unlisting ("expired", "unlisted", "deleted", or "restart")
      * @param syncToDatabase Whether to patch the PostgreSQL record with an end time
      */
@@ -290,63 +183,11 @@ data class Job(
         if (!SneakyJobBoard.getJobManager().jobs.values.contains(this)) return
 
         if (syncToDatabase) SneakyJobBoard.getDatabaseManager().unlistJob(this, endReason)
-        itemDisplays.values.forEach { entity -> entity.remove() }
-        textDisplays.values.forEach { entity -> entity.remove() }
         SneakyJobBoard.getJobManager().jobs.remove(uuid)
-
-        if (SneakyJobBoard.isDynmapActive()) {
-            val markerAPI = SneakyJobBoard.getInstance().markerAPI
-
-            val markerSet = markerAPI?.getMarkerSet("SneakyJobBoard") ?: run {
-                markerAPI?.createMarkerSet(
-                    "SneakyJobBoard", "SneakyJobBoard", null, false
-                ) ?: run {
-                    SneakyJobBoard.log("Failed to create a new marker set.")
-                    null
-                }
-            }
-
-            markerSet?.findMarker(uuid)?.deleteMarker()
-        }
     }
 
     /**
-     * Updates all text display entities associated with this job.
-     * Handles formatting and positioning of the display text.
-     */
-    fun updateTextDisplays() {
-        for (textDisplayEntity in textDisplays.values) {
-            val text: MutableList<String> = mutableListOf("&a${name}")
-
-            for (line in TextUtility.splitIntoLines(description, 30)) {
-                text.add("&e$line")
-            }
-
-			if (player != null) {
-            	posterString = (SneakyJobBoard.getInstance().getConfig().getString("poster-string")
-                	?: "&eFrom: &b[playerName]").replace(
-                		"[playerName]", player?.name ?: "Moonwell Pass"
-            	)
-
-            	if (SneakyJobBoard.isPapiActive()) {
-                	posterString = PlaceholderAPI.setPlaceholders(player, posterString)
-            	}
-			}
-
-            text.add(posterString)
-
-            textDisplayEntity.text(TextUtility.convertToComponent(text.joinToString("\n")))
-            textDisplayEntity.transformation = Transformation(
-                Vector3f(0F, 0.3F, 0.025F + (0.025F * text.size)),
-                Quaternionf(-1F, 0F, 0F, 1F),
-                Vector3f(0.1F, 0.1F, 0.1F),
-                Quaternionf(0F, 0F, 0F, 1F)
-            )
-        }
-    }
-
-    /**
-     * Creates an ItemStack representing this job for inventory displays.
+     * Creates an ItemStack representing this job (the phone shows it as the job's pin).
      * @return The item representing this job
      */
     fun getIconItem(): ItemStack {
@@ -361,10 +202,7 @@ data class Job(
         val lore = mutableListOf<String>()
 
         // Split the description into lines of a maximum length
-        val descriptionLines = TextUtility.splitIntoLines(description, 30)
-
-        // Add each line of the description to the lore
-        for (line in descriptionLines) {
+        for (line in TextUtility.splitIntoLines(description, 30)) {
             lore.add("&e$line")
         }
 
@@ -373,49 +211,11 @@ data class Job(
         meta.lore(lore.map { TextUtility.convertToComponent(it) })
 
         // Set persistent data.
-        val persistentData = meta.persistentDataContainer
-        persistentData.set(SneakyJobBoard.getJobManager().IDKEY, PersistentDataType.STRING, uuid)
+        meta.persistentDataContainer.set(SneakyJobBoard.getJobManager().IDKEY, PersistentDataType.STRING, uuid)
 
         meta.setEnchantmentGlintOverride(true)
 
         itemStack.itemMeta = meta
         return itemStack
-    }
-
-    /**
-     * Gets the transformation to apply to this job's display entities.
-     * Handles duration-based scaling if enabled in config.
-     * @return The transformation to apply
-     */
-    fun getTransformation(): Transformation {
-        val config = SneakyJobBoard.getInstance().getConfig()
-
-        val baseDuration = config.getLong("duration-scale-base-duration")
-
-        if (baseDuration > 0) {
-            val minScale = config.getDouble("duration-scale-scale-min").toFloat()
-            val maxScale = config.getDouble("duration-scale-scale-max").toFloat()
-
-            for (job in SneakyJobBoard.getJobManager().getJobs()) {
-                val remainingDuration = job.remainingDurationMillis()
-                val scaleFactor = (remainingDuration.toFloat() / baseDuration).coerceIn(minScale, maxScale)
-
-                val oldTransformation = job.category.transformation
-                val newScale = Vector3f(
-                    scaleFactor * oldTransformation.scale.x(),
-                    scaleFactor * oldTransformation.scale.y(),
-                    scaleFactor * oldTransformation.scale.z()
-                )
-
-                return Transformation(
-                    oldTransformation.translation,
-                    oldTransformation.leftRotation,
-                    newScale,
-                    oldTransformation.rightRotation
-                )
-            }
-        }
-
-        return category.transformation
     }
 }

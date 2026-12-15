@@ -1,7 +1,7 @@
 name: SneakyJobBoard
 version: "${version}"
 main: net.sneakyjobboard.SneakyJobBoard
-description: A Minecraft Paper plugin designed for managing the job board on the LoM2 server
+description: Job board backend for the SneakyMobile Job Board app, plus player adverts, on the LoM2 server
 author: Team Sneakymouse
 website: https://rawb.tv
 api-version: "26.2"
@@ -17,8 +17,5 @@ dependencies:
       required: true
       join-classpath: true
     PlaceholderAPI:
-      load: BEFORE
-      required: false
-    dynmap:
       load: BEFORE
       required: false

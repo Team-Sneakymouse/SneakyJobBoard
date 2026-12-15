@@ -4,11 +4,8 @@ import net.sneakyjobboard.advert.Advert
 import net.sneakyjobboard.advert.AdvertManager
 import net.sneakyjobboard.advert.AdvertCategoryManager
 import net.sneakyjobboard.job.*
-import net.sneakyjobboard.jobboard.JobBoardManager
 import org.bukkit.*
 import org.bukkit.entity.Player
-import org.bukkit.configuration.file.YamlConfiguration
-import org.bukkit.inventory.Inventory
 import org.bukkit.scheduler.*
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
@@ -29,7 +26,6 @@ class DatabaseRegressionTest {
     }
     private fun fixture(port: Int = 25565, test: (Fixture) -> Unit) {
         val plugin = mock(SneakyJobBoard::class.java)
-        `when`(plugin.config).thenReturn(YamlConfiguration())
         `when`(plugin.namespace()).thenReturn("sneakyjobboard")
         `when`(plugin.logger).thenReturn(java.util.logging.Logger.getAnonymousLogger())
         val field = SneakyJobBoard::class.java.getDeclaredField("instance").apply { isAccessible = true }
@@ -43,7 +39,6 @@ class DatabaseRegressionTest {
         `when`(store.port).thenReturn(port)
         `when`(store.whenReady()).thenReturn(CompletableFuture.completedFuture(null))
         `when`(store.reconcile(anyLong())).thenReturn(CompletableFuture.completedFuture(emptyList()))
-        `when`(store.history(anyString())).thenReturn(CompletableFuture.completedFuture(emptyList()))
         `when`(store.adverts(anyString())).thenReturn(CompletableFuture.completedFuture(emptyList()))
         `when`(store.update(anyString(), anyString(), anyMap<String, Any>())).thenReturn(CompletableFuture.completedFuture(1))
         `when`(store.insert(anyString(), anyString(), anyMap<String, Any>(), nullable(CompletableFuture::class.java) as CompletableFuture<String>?)).thenReturn(CompletableFuture.completedFuture(emptyList()))
@@ -52,10 +47,8 @@ class DatabaseRegressionTest {
         `when`(category.discordEmbedIcon).thenReturn("https://example.com/icon.png")
         val categories = mock(JobCategoryManager::class.java)
         `when`(categories.getJobCategories()).thenReturn(mutableMapOf("category" to category))
-        val boards = mock(JobBoardManager::class.java)
-        `when`(boards.jobBoards).thenReturn(mutableListOf())
         val jobs = JobManager(); val adverts = AdvertManager()
-        for ((name, value) in listOf("jobCategoryManager" to categories, "jobManager" to jobs, "jobBoardManager" to boards, "advertManager" to adverts, "advertCategoryManager" to mock(AdvertCategoryManager::class.java))) {
+        for ((name, value) in listOf("jobCategoryManager" to categories, "jobManager" to jobs, "advertManager" to adverts, "advertCategoryManager" to mock(AdvertCategoryManager::class.java))) {
             SneakyJobBoard::class.java.getDeclaredField(name).apply { isAccessible = true }.set(plugin, value)
         }
         val tasks = mutableListOf<Runnable>(); val scheduler = mock(BukkitScheduler::class.java)
@@ -109,35 +102,6 @@ class DatabaseRegressionTest {
         val active = mock(Job::class.java); `when`(active.uuid).thenReturn("uuid-current")
         f.jobs.jobs["uuid-current"] = active; f.drain()
         assertSame(active, f.jobs.jobs["uuid-current"])
-    }
-
-    @ParameterizedTest @ValueSource(ints = [25565, 25642])
-    fun `history excludes foreign rows before deduplication and the nine unique limit`(port: Int) = fixture(port) { f ->
-        fun row(name: String, owner: Number) = mapOf<String, Any?>("serverPort" to owner, "category" to "category", "name" to name, "description" to "description", "tracking" to true)
-        val rows = listOf(mapOf<String, Any?>("serverPort" to 0), emptyMap(), row("shared", 1), row("fractional", port + 0.5)) +
-            (1..12).map { row("foreign-$it", 1) } + listOf(row("shared", port), row("shared", port)) + (1..10).map { row("owned-$it", port) }
-        `when`(f.store.history("Poster")).thenReturn(CompletableFuture.completedFuture(rows))
-        val displayed = mutableListOf<Job>()
-        val inventory = mock(Inventory::class.java)
-        mockConstruction(JobHistoryInventoryHolder::class.java) { holder, context ->
-            @Suppress("UNCHECKED_CAST") displayed.addAll(context.arguments()[0] as List<Job>)
-            `when`(holder.inventory).thenReturn(inventory)
-        }.use {
-            f.database.getJobHistory(f.player, 123456L)
-            assertTrue(displayed.isEmpty()); f.drain()
-            assertEquals(listOf("shared") + (1..8).map { "owned-$it" }, displayed.map { it.name })
-            assertTrue(displayed.all { it.durationMillis == 123456L && it.tracking && !it.persist && it.recordID.isEmpty() })
-            verify(f.player).openInventory(inventory)
-        }
-    }
-
-    @Test fun `history callbacks cannot reopen inventory after logout or shutdown`() = fixture { f ->
-        f.database.getJobHistory(f.player, 1L)
-        `when`(f.player.isOnline).thenReturn(false)
-        f.drain(); verify(f.player, never()).openInventory(any(Inventory::class.java))
-        `when`(f.player.isOnline).thenReturn(true)
-        f.database.getJobHistory(f.player, 1L); f.database.close(); f.drain()
-        verify(f.player, never()).openInventory(any(Inventory::class.java))
     }
 
     @ParameterizedTest @ValueSource(ints = [25565, 25642])
@@ -248,16 +212,6 @@ class DatabaseRegressionTest {
         f.database.reconcileOpenJobs(); f.drain()
         assertEquals(setOf("decimal", "scientific"), f.jobs.jobs.values.map { it.recordID }.toSet())
         verify(f.store, never()).update(anyString(), anyString(), anyMap<String, Any>())
-    }
-
-    @Test fun `history stops converting rows after nine unique entries`() = fixture { f ->
-        val rows = (1..9).map { mapOf<String, Any?>("serverPort" to 25565, "category" to "category", "name" to "job$it", "description" to "desc", "tracking" to false) } +
-            object : AbstractMap<String, Any?>() { override val entries: Set<Map.Entry<String, Any?>> get() = error("Old history must not be converted on the game thread") }
-        `when`(f.store.history("Poster")).thenReturn(CompletableFuture.completedFuture(rows))
-        mockConstruction(JobHistoryInventoryHolder::class.java) { holder, _ -> `when`(holder.inventory).thenReturn(mock(Inventory::class.java)) }.use {
-            f.database.getJobHistory(f.player, 1L); f.drain()
-            verify(f.player).openInventory(any(Inventory::class.java))
-        }
     }
 
     @Test fun `shutdown cleanup remains local for ephemeral and persistent jobs`() = fixture { f ->

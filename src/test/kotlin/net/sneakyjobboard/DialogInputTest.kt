@@ -9,7 +9,6 @@ import io.papermc.paper.registry.data.InlinedRegistryBuilderProvider
 import io.papermc.paper.registry.data.dialog.*
 import io.papermc.paper.registry.data.dialog.action.DialogAction
 import io.papermc.paper.registry.data.dialog.action.DialogActionCallback
-import net.sneakyjobboard.commands.CommandListJob
 import net.sneakyjobboard.dialog.TextInputDialogs
 import net.sneakyjobboard.job.*
 import org.bukkit.Bukkit
@@ -116,123 +115,36 @@ class DialogInputTest {
         turn.forEach { it.run() }
     }
 
-    private fun requestJob(console: Boolean = false): Boolean {
-        bukkit.`when`<Player> { Bukkit.getPlayer("Poster") }.thenReturn(player)
-        return CommandListJob().execute(
-            if (console) mock(org.bukkit.command.ConsoleCommandSender::class.java) else player,
-            "listjob", if (console) arrayOf("Poster", "work", "1000") else arrayOf("work", "1000")
-        )
+    /** Opens an advert creation draft for [player] and returns the advert manager mock that would list it. */
+    private fun openAdvertDraft(): net.sneakyjobboard.advert.AdvertManager {
+        val adverts = mock(net.sneakyjobboard.advert.AdvertManager::class.java)
+        setManager("advertManager", adverts)
+        `when`(adverts.getAdvertsForPlayer(player)).thenReturn(mutableListOf())
+        TextInputDialogs.createAdvert(player, net.sneakyjobboard.advert.Advert(null, player))
+        return adverts
     }
 
-    private fun openJob(): Boolean {
-        val result = requestJob()
-        tick()
-        return result
-    }
-
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(booleans = [false, true])
-    fun `interactive command leaves caller inventory close before next tick dialog`(console: Boolean) {
-        val view = mock(org.bukkit.inventory.InventoryView::class.java)
-        `when`(player.openInventory).thenReturn(view)
-        assertTrue(requestJob(console))
-        verify(player, never()).closeInventory()
-        verify(player, never()).showDialog(any(net.kyori.adventure.dialog.DialogLike::class.java))
-        // An external menu may close its own inventory after command execution returns.
-        player.closeInventory()
-        val closed = mock(org.bukkit.inventory.InventoryView::class.java, RETURNS_DEEP_STUBS)
-        `when`(closed.topInventory.type).thenReturn(org.bukkit.event.inventory.InventoryType.CRAFTING)
-        `when`(player.openInventory).thenReturn(closed)
-        tick()
-        verify(player).showDialog(any(net.kyori.adventure.dialog.DialogLike::class.java))
-        assertTrue(tasks.isEmpty(), "Opening takes one turn, not an arbitrary extra delay")
-        callbacks.first().accept(response(), player)
-        tick()
-        val job = mockingDetails(jobs).invocations.single { it.method.name == "list" }.arguments[0] as Job
-        assertEquals(Location(null, 1.0, 2.0, 3.0), job.location)
-    }
+    private fun listed(adverts: net.sneakyjobboard.advert.AdvertManager) =
+        mockingDetails(adverts).invocations.count { it.method.name == "list" }
 
     @Test
-    fun `interactive job command constructs two inputs and shows a dialog`() {
-        assertTrue(openJob())
-        verify(player).showDialog(any(net.kyori.adventure.dialog.DialogLike::class.java))
-        verify(provider).textBuilder(eq("title"), any())
-        verify(provider).textBuilder(eq("description"), any())
-        verify(provider).multilineOptions(null, 100)
-        verifyNoInteractions(jobs)
-    }
-
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.CsvSource(
-        "false,offline", "true,offline", "false,disabled", "true,disabled",
-        "false,quit", "true,quit", "false,disable", "true,disable",
-        "false,unlist", "true,unlist", "false,explicit", "true,explicit",
-        "false,navigate", "true,navigate", "false,new", "true,new"
-    )
-    fun `queued command opening respects replacement and lifecycle`(console: Boolean, reason: String) {
-        requestJob(console)
-        when (reason) {
-            "offline" -> `when`(player.isOnline).thenReturn(false)
-            "disabled" -> `when`(plugin.isEnabled).thenReturn(false)
-            "quit" -> TextInputDialogs.onQuit(mock(org.bukkit.event.player.PlayerQuitEvent::class.java).also { `when`(it.player).thenReturn(player) })
-            "disable" -> TextInputDialogs.onDisable(org.bukkit.event.server.PluginDisableEvent(plugin))
-            "unlist" -> net.sneakyjobboard.commands.CommandUnlistJob().execute(player, "unlistjob", arrayOf("expire"))
-            "explicit" -> CommandListJob().execute(player, "listjob", arrayOf("work", "1000", "\"Explicit\"", "\"Description\""))
-            "navigate" -> {
-                val view = mock(org.bukkit.inventory.InventoryView::class.java, RETURNS_DEEP_STUBS)
-                `when`(view.topInventory.type).thenReturn(org.bukkit.event.inventory.InventoryType.CHEST)
-                `when`(player.openInventory).thenReturn(view)
-            }
-            "new" -> requestJob(console)
-        }
-        tasks.removeAt(0).run()
-        verify(player, never()).showDialog(any(net.kyori.adventure.dialog.DialogLike::class.java))
-        verify(player, never()).closeInventory()
-        if (reason == "new") {
-            tick()
-            verify(player).showDialog(any(net.kyori.adventure.dialog.DialogLike::class.java))
-        }
-    }
-
-    @Test
-    fun `new command invalidates previously queued submit immediately`() {
-        openJob()
-        callbacks.first().accept(response(), player)
-        requestJob()
-        tasks.removeAt(0).run()
-        verifyNoInteractions(jobs)
-        tick()
-        callbacks[2].accept(response("New"), player)
-        tick()
-        assertEquals(1, mockingDetails(jobs).invocations.count { it.method.name == "list" })
-    }
-
-    @Test
-    fun `interactive success is exactly yellow Job listed`() {
-        openJob()
-        callbacks.first().accept(response(), player)
-        tick()
-        verify(player).sendMessage(net.kyori.adventure.text.Component.text("Job listed.", net.kyori.adventure.text.format.NamedTextColor.YELLOW))
-    }
-
-    @Test
-    fun `duplicate submit lists a job only once`() {
-        openJob()
+    fun `duplicate submit lists an advert only once`() {
+        val adverts = openAdvertDraft()
         val submit = callbacks.first()
         submit.accept(response(), player)
         submit.accept(response(), player)
         tasks.toList().forEach { it.run() }
-        assertEquals(1, mockingDetails(jobs).invocations.count { it.method.name == "list" })
+        assertEquals(1, listed(adverts))
     }
+
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = ["missing", "blank", "pipe", "long-title", "long-description", "newline-title", "cancel", "offline", "disabled", "replaced", "foreign"])
-    fun `unsafe submissions never list a job`(reason: String) {
-        openJob()
+    @org.junit.jupiter.params.provider.ValueSource(strings = ["missing", "blank", "long-title", "long-description", "newline-title", "cancel", "offline", "disabled", "replaced", "foreign"])
+    fun `unsafe submissions never list an advert`(reason: String) {
+        val adverts = openAdvertDraft()
         val submit = callbacks.first()
         val response = when (reason) {
             "missing" -> response(null)
             "blank" -> response(" ")
-            "pipe" -> response("|||")
             "long-title" -> response("x".repeat(129))
             "long-description" -> response(description = "x".repeat(4097))
             "newline-title" -> response("a\nb")
@@ -242,23 +154,11 @@ class DialogInputTest {
             "cancel" -> callbacks.last().accept(response, player)
             "offline" -> `when`(player.isOnline).thenReturn(false)
             "disabled" -> `when`(plugin.isEnabled).thenReturn(false)
-            "replaced" -> openJob()
+            "replaced" -> TextInputDialogs.createAdvert(player, net.sneakyjobboard.advert.Advert(null, player))
         }
         submit.accept(response, if (reason == "foreign") mock(Player::class.java) else player)
         tasks.toList().forEach { it.run() }
-        verifyNoInteractions(jobs)
-    }
-
-    @Test
-    fun `submission defers all mutation to a server task and preserves job escaping`() {
-        openJob()
-        callbacks.first().accept(response("&a<red>|Work", "&b<blue>|Details\nMore"), player)
-        verifyNoInteractions(jobs)
-        assertEquals(1, tasks.size)
-        tasks.single().run()
-        val job = mockingDetails(jobs).invocations.single { it.method.name == "list" }.arguments[0] as Job
-        assertEquals(net.kyori.adventure.text.minimessage.MiniMessage.miniMessage().escapeTags(com.sneakyutils.util.TextUtility.replaceFormatCodes("&a<red>Work")), job.name)
-        assertEquals(net.kyori.adventure.text.minimessage.MiniMessage.miniMessage().escapeTags(com.sneakyutils.util.TextUtility.replaceFormatCodes("&b<blue>|Details\nMore")), job.description)
+        assertEquals(0, listed(adverts))
     }
 
     @Test
@@ -377,7 +277,7 @@ class DialogInputTest {
             "view" -> `when`(player.openInventory).thenReturn(mock(org.bukkit.inventory.InventoryView::class.java))
             "offline" -> `when`(player.isOnline).thenReturn(false)
             "disabled" -> `when`(plugin.isEnabled).thenReturn(false)
-            "replaced" -> requestJob()
+            "replaced" -> TextInputDialogs.fromInventory(player, mock(org.bukkit.inventory.InventoryView::class.java)) {}
             "quit" -> TextInputDialogs.onQuit(mock(org.bukkit.event.player.PlayerQuitEvent::class.java).also { `when`(it.player).thenReturn(player) })
             "disable" -> TextInputDialogs.onDisable(org.bukkit.event.server.PluginDisableEvent(plugin))
         }
@@ -437,7 +337,7 @@ class DialogInputTest {
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = ["quit", "disable"])
     fun `lifecycle cleanup invalidates even queued submissions`(reason: String) {
-        openJob()
+        val adverts = openAdvertDraft()
         callbacks.first().accept(response(), player)
         val event: org.bukkit.event.Event = if (reason == "quit") mock(org.bukkit.event.player.PlayerQuitEvent::class.java).also { `when`(it.player).thenReturn(player) }
             else org.bukkit.event.server.PluginDisableEvent(plugin)
@@ -447,28 +347,7 @@ class DialogInputTest {
         assertTrue(handler != null, "Dialog drafts need a lifecycle handler")
         handler!!.invoke(TextInputDialogs, event)
         tasks.toList().forEach { it.run() }
-        verifyNoInteractions(jobs)
-    }
-
-    @Test
-    fun `unlist cancels an outstanding draft even when no job is listed`() {
-        openJob()
-        net.sneakyjobboard.commands.CommandUnlistJob().execute(player, "unlistjob", arrayOf("expire"))
-        clearInvocations(jobs)
-        callbacks.first().accept(response(), player)
-        tasks.toList().forEach { it.run() }
-        verifyNoInteractions(jobs)
-    }
-
-    @Test
-    fun `explicit job command preserves raw text and replaces a pending draft`() {
-        openJob()
-        assertTrue(CommandListJob().execute(player, "listjob", arrayOf("work", "1000", "\"&a<red>|Explicit\"", "\"Raw description\"")))
-        callbacks.first().accept(response(), player)
-        tasks.toList().forEach { it.run() }
-        val listed = mockingDetails(jobs).invocations.filter { it.method.name == "list" }
-        assertEquals(1, listed.size)
-        assertEquals("&a<red>|Explicit", (listed.single().arguments[0] as Job).name)
+        assertEquals(0, listed(adverts))
     }
 
     @org.junit.jupiter.params.ParameterizedTest
@@ -494,7 +373,8 @@ class DialogInputTest {
         val adverts = mock(net.sneakyjobboard.advert.AdvertManager::class.java)
         setManager("advertManager", adverts)
         `when`(adverts.getAdvertsForPlayer(player)).thenReturn(mutableListOf())
-        openJob()
+        val earlier = net.sneakyjobboard.advert.Advert(null, player)
+        TextInputDialogs.createAdvert(player, earlier)
         val inventory = mock(org.bukkit.inventory.Inventory::class.java)
         mockConstruction(net.sneakyjobboard.advert.AdvertIconSelector::class.java) { holder, _ ->
             net.sneakyjobboard.advert.AdvertIconSelector::class.java.getDeclaredField("inventory").apply { isAccessible = true }.set(holder, inventory)
@@ -507,25 +387,9 @@ class DialogInputTest {
         assertEquals(2, callbacks.size, "No advert text dialog before icon selection")
         callbacks.first().accept(response(), player)
         tasks.toList().forEach { it.run() }
-        verifyNoInteractions(jobs)
+        assertEquals(0, listed(adverts))
+        assertEquals("", earlier.name)
     }
 
-    @Test
-    fun `console explicit job commands retain target-player and location forms`() {
-        val console = mock(org.bukkit.command.ConsoleCommandSender::class.java)
-        bukkit.`when`<Player> { Bukkit.getPlayer("Poster") }.thenReturn(player)
-        assertTrue(CommandListJob().execute(console, "listjob", arrayOf("Poster", "work", "1000", "true", "true", "\"Player job\"", "\"Player description\"")))
-        val world = mock(org.bukkit.World::class.java)
-        bukkit.`when`<org.bukkit.World> { Bukkit.getWorld("world") }.thenReturn(world)
-        assertTrue(CommandListJob().execute(console, "listjob", arrayOf("work", "1000", "true", "\"Location job\"", "\"Location description\"", "world", "1", "2", "3")))
-        val listed = mockingDetails(jobs).invocations.filter { it.method.name == "list" }.map { it.arguments[0] as Job }
-        assertEquals(2, listed.size)
-        assertSame(player, listed[0].player)
-        assertTrue(listed[0].tracking && listed[0].persist)
-        assertNull(listed[1].player)
-        assertTrue(listed[1].persist)
-        assertEquals(Location(world, 1.0, 2.0, 3.0), listed[1].location)
-        assertTrue(callbacks.isEmpty())
-    }
 
 }

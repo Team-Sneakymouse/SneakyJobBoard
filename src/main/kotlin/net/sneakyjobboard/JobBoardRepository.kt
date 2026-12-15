@@ -59,7 +59,6 @@ class JobBoardRepository(
         checkOpen(); api.query(sql, values)
     }
     fun reconcile(boot: Long) = read("SELECT * FROM ${table(JOBS)} WHERE \"endTime\" = 0 AND \"serverPort\" = ? AND (\"startTime\" < ? OR persist = true)", listOf(port, boot))
-    fun history(player: String) = read("SELECT * FROM ${table(JOBS)} WHERE poster = ? AND \"serverPort\" = ? ORDER BY created DESC, id DESC", listOf(player, port))
     fun adverts(player: String) = read("SELECT * FROM ${table(ADVERTS)} WHERE posteruuid = ? AND deleted = false AND \"serverPort\" = ? ORDER BY created DESC, id DESC", listOf(player, port))
 
     /** Failed writes remain fenced: never retry uncertain INSERTs or permit dependent updates past failure. */

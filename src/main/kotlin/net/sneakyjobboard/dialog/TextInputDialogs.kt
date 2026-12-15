@@ -1,6 +1,5 @@
 package net.sneakyjobboard.dialog
 
-import com.sneakyutils.util.TextUtility
 import io.papermc.paper.dialog.Dialog
 import io.papermc.paper.registry.data.dialog.ActionButton
 import io.papermc.paper.registry.data.dialog.DialogBase
@@ -10,11 +9,9 @@ import io.papermc.paper.registry.data.dialog.input.TextDialogInput
 import io.papermc.paper.registry.data.dialog.type.DialogType
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.event.ClickCallback
-import net.kyori.adventure.text.minimessage.MiniMessage
 import net.sneakyjobboard.SneakyJobBoard
 import net.sneakyjobboard.advert.Advert
 import net.sneakyjobboard.advert.AdvertEditInterface
-import net.sneakyjobboard.job.Job
 import org.bukkit.Bukkit
 import org.bukkit.entity.Player
 import org.bukkit.event.EventHandler
@@ -51,33 +48,6 @@ object TextInputDialogs : Listener {
         })
     }
 
-    /** Commands may run inside foreign inventory clicks. Allow their normal close, but not navigation. */
-    fun jobFromCommand(player: Player, job: Job) {
-        val plugin = SneakyJobBoard.getInstance()
-        val view: org.bukkit.inventory.InventoryView? = player.openInventory
-        val token = Any()
-        pending[player.uniqueId] = token // Invalidate old callbacks at request time, not next tick.
-        Bukkit.getScheduler().runTask(plugin, Runnable {
-            if (pending[player.uniqueId] !== token) return@Runnable
-            pending.remove(player.uniqueId)
-            if (!plugin.isEnabled || !player.isOnline) return@Runnable
-            val current: org.bukkit.inventory.InventoryView? = player.openInventory
-            if (current !== view && current != null &&
-                current.topInventory.type != org.bukkit.event.inventory.InventoryType.CRAFTING) return@Runnable
-            player.closeInventory()
-            job(player, job)
-        })
-    }
-
-    fun job(player: Player, job: Job) {
-        open(player, "List Job", "Name", "", "", "Submit", true) { title, description ->
-            job.name = escape(title.replace("|", ""))
-            job.description = escape(description)
-            SneakyJobBoard.getJobManager().list(job)
-            player.sendMessage(Component.text("Job listed.", net.kyori.adventure.text.format.NamedTextColor.YELLOW))
-        }
-    }
-
     fun createAdvert(player: Player, advert: Advert) {
         open(player, "List Advertisement", "Title", "", "", "Submit") { title, description ->
             if (advert.player !== player || advert.deleted || SneakyJobBoard.getAdvertManager().getAdvert(advert.uuid) != null) return@open
@@ -106,11 +76,10 @@ object TextInputDialogs : Listener {
         }
     }
 
-    private fun escape(text: String) = MiniMessage.miniMessage().escapeTags(TextUtility.replaceFormatCodes(text))
 
     private fun open(
         player: Player, heading: String, titleLabel: String, initialTitle: String,
-        initialDescription: String, submitLabel: String, sanitizeJobTitle: Boolean = false,
+        initialDescription: String, submitLabel: String,
         submit: (String, String) -> Unit
     ) {
         val plugin = SneakyJobBoard.getInstance()
@@ -126,8 +95,7 @@ object TextInputDialogs : Listener {
                 if (!plugin.isEnabled || !player.isOnline || pending[player.uniqueId] !== token) return@Runnable
                 pending.remove(player.uniqueId)
                 if (cancel) return@Runnable
-                val checkedTitle = if (sanitizeJobTitle) title?.replace("|", "") else title
-                if (title == null || description == null || checkedTitle.isNullOrBlank() ||
+                if (title == null || description == null || title.isBlank() ||
                     description.isBlank() || title.length > 128 || description.length > 4096 ||
                     title.any { it == '\n' || it == '\r' } ||
                     (title + description).any { it.isISOControl() && it != '\n' && it != '\t' }

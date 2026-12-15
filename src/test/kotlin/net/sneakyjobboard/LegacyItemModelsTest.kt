@@ -8,14 +8,8 @@ import net.sneakyjobboard.util.ItemModelUtility
 import net.sneakyjobboard.util.LegacyItemModels
 import org.bukkit.Material
 import org.bukkit.NamespacedKey
-import org.bukkit.configuration.file.YamlConfiguration
-import org.bukkit.entity.Display
-import org.bukkit.util.Transformation
-import org.joml.Quaternionf
-import org.joml.Vector3f
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
-import java.io.File
 
 class LegacyItemModelsTest {
     private fun key(id: String) = NamespacedKey.fromString(id)!!
@@ -34,20 +28,14 @@ class LegacyItemModelsTest {
     }
 
     @Test fun `bundled mapping is the live advert-icons list for the live carrier`() {
-        val bundled = YamlConfiguration()
-        bundled.load(File("src/resources/config.yml"))
-        val configured = bundled.getStringList("advert-icons.red_stained_glass_pane").map(::key)
+        val configured = JobBoardSettings.ADVERT_ICONS.getValue(Material.RED_STAINED_GLASS_PANE).map(::key)
         assertEquals(24, configured.size)
         assertEquals(configured, LegacyItemModels.bundled.resolveRange(Material.RED_STAINED_GLASS_PANE, 2001, 2024))
     }
 
-    @Test fun `bundled defaults carry no integer custom model data for advert keys`() {
-        val config = YamlConfiguration().apply { load(File("src/resources/config.yml")) }
-        for (key in config.getConfigurationSection("advert-categories")!!.getKeys(false))
-            assertFalse(config.contains("advert-categories.$key.icon-custom-model-data"))
-        for (key in config.getConfigurationSection("advert-icons")!!.getKeys(false))
-            config.getStringList("advert-icons.$key").forEach { assertTrue(it.contains(":"), it) }
-        assertFalse(File("src/resources/config.yml").readText().lines().any { Regex("""icon-custom-model-data:\s*\d""").containsMatchIn(it) })
+    @Test fun `hard-coded advert settings carry item models, never integers`() {
+        for (category in JobBoardSettings.ADVERT_CATEGORIES) assertTrue(category.iconItemModel!!.contains(":"))
+        for (entries in JobBoardSettings.ADVERT_ICONS.values) entries.forEach { assertTrue(it.contains(":"), it) }
     }
 
     @Test fun `legacy integer category definition is swapped for its item model`() {
@@ -67,28 +55,18 @@ class LegacyItemModelsTest {
     }
 
     @Test fun `category toast icon uses the item model and resolves a legacy integer`() {
-        fun category(model: ItemModelDefinition) = JobCategory("n", "d", Material.JIGSAW, model, Display.Brightness(0, 0),
-            Transformation(Vector3f(), Quaternionf(), Vector3f(1f), Quaternionf()), "", "")
+        fun category(model: ItemModelDefinition) = JobCategory("n", "d", Material.JIGSAW, model, "")
         assertEquals(ToastIcon(Material.JIGSAW, key("lom:x")), category(ItemModelDefinition(key("lom:x"), emptyList())).toastIcon)
         assertEquals(ToastIcon(Material.JIGSAW, key("lom:icons/grayscale/1111")), category(ItemModelDefinition(null, listOf(ConfiguredCustomModelData.Number(1f)))).toastIcon)
         assertEquals(ToastIcon(Material.JIGSAW, null), category(ItemModelDefinition(null, emptyList())).toastIcon)
     }
 
     @Test fun `advert-icons reads item-model lists and still converts legacy integer ranges`() {
-        val section = YamlConfiguration().apply {
-            loadFromString("""
-                advert-icons:
-                    red_stained_glass_pane:
-                        - "lom:icons/jobboard/bluefist"
-                        - "2002-2003"
-                    jigsaw:
-                        - 1
-                        - "lom:icons/grayscale/airtime"
-                    not_a_material:
-                        - "lom:ignored"
-            """.trimIndent())
-        }.getConfigurationSection("advert-icons")!!
-        val icons = AdvertIconSelector.readIcons(section)
+        val table = linkedMapOf(
+            Material.RED_STAINED_GLASS_PANE to listOf("lom:icons/jobboard/bluefist", "2002-2003"),
+            Material.JIGSAW to listOf("1", "lom:icons/grayscale/airtime"),
+        )
+        val icons = AdvertIconSelector.readIcons(table)
         assertEquals(
             listOf(
                 AdvertIconSelector.IconData(Material.RED_STAINED_GLASS_PANE, key("lom:icons/jobboard/bluefist")),
