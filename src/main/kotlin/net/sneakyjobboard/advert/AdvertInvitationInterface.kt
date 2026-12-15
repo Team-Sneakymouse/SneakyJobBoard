@@ -95,6 +95,7 @@ class AdvertInvitationListener : Listener {
         ) ?: return
 
         val invitation = SneakyJobBoard.getAdvertManager().getInvitation(invitationId) ?: return
+        if (!invitation.advert.isOwnedBy(player)) return
 
         player.closeInventory()
 

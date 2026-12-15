@@ -129,6 +129,7 @@ class AdvertEditListener : Listener {
 
         val player = event.whoClicked as? Player ?: return
         val advert = holder.advert
+        if (!advert.isOwnedBy(player)) return
 
         when (event.rawSlot) {
             4 -> {

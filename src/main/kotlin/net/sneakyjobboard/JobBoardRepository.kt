@@ -15,7 +15,7 @@ class JobBoardRepository(
     @Volatile private var closed = false
     private val tails = mutableMapOf<String, CompletableFuture<*>>()
     private val jobColumns = setOf("uuid", "category", "poster", "posterDisplayString", "posterIconBase64", "location", "locationDisplayString", "startTime", "durationMillis", "tracking", "persist", "name", "description", "discordEmbedIcon", "endTime", "endReason")
-    private val advertColumns = setOf("uuid", "category", "posteruuid", "posterDisplayString", "name", "description", "iconMaterial", "iconCustomModelData", "enabled", "deleted")
+    private val advertColumns = setOf("uuid", "category", "posteruuid", "posterDisplayString", "name", "description", "iconMaterial", "iconCustomModelData", "enabled", "deleted", ADVERT_CHARACTER)
     /**
      * Additive advert column holding the stored item-model id. Operator-provisioned like every other column, so it is
      * probed read-only at startup: when absent the plugin keeps working and simply cannot persist new advert icons.
@@ -110,6 +110,11 @@ class JobBoardRepository(
         const val ADVERTS = "lom2_adverts"
         /** Advert item-model id (`namespace:path`), empty when unset. Replaces the numeric `iconCustomModelData`. */
         const val ADVERT_ITEM_MODEL = "iconItemModel"
+        /**
+         * Character UUID of the advert's poster (V003); `posteruuid` stays the account UUID. NULL on adverts posted
+         * before adverts were keyed on characters: those belong to every character of the account.
+         */
+        const val ADVERT_CHARACTER = "posterCharacterUuid"
         private val random = SecureRandom()
         private const val alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
         fun newId(): String = (1..15).map { alphabet[random.nextInt(alphabet.length)] }.joinToString("")

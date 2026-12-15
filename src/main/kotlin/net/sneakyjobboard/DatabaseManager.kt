@@ -139,7 +139,11 @@ class DatabaseManager(
         // The numeric iconCustomModelData column is read-only legacy data: never written, so unmigrated values and rollback survive.
         JobBoardRepository.ADVERT_ITEM_MODEL to (advert.iconItemModel?.toString() ?: ""),
         "enabled" to advert.enabled, "deleted" to advert.deleted
-    )
+    ).apply {
+        // posteruuid stays the account; the character is added when known. Legacy adverts keep their NULL character
+        // (no write), so they stay with every character of the account.
+        advert.characterUuid?.let { put(JobBoardRepository.ADVERT_CHARACTER, it) }
+    }
     fun listAdvert(advert: Advert) {
         if (closed) return
         if (advert.recordID.isEmpty()) advert.recordID = JobBoardRepository.newId()
@@ -168,7 +172,8 @@ class DatabaseManager(
                         val category = value(row, "category") ?: ""
                         val name = value(row, "name") ?: ""
                         val description = value(row, "description") ?: ""
-                        if (!seen.add(listOf(category, name, description))) continue
+                        val character = value(row, JobBoardRepository.ADVERT_CHARACTER)?.takeIf { it.isNotBlank() }
+                        if (!seen.add(listOf(character ?: "", category, name, description))) continue
                         val id = value(row, "id") ?: continue
                         if (id in locallyDeletedAdverts) continue
                         val advertUuid = value(row, "uuid") ?: continue
@@ -178,6 +183,7 @@ class DatabaseManager(
                         val icon = storedAdvertIcon(row, id, material)
                         val advert = Advert(SneakyJobBoard.getAdvertCategoryManager().getCategory(category), player).apply {
                             this.uuid = advertUuid; recordID = id; this.name = name; this.description = description
+                            characterUuid = character
                             posterString = value(row, "posterDisplayString") ?: ""
                             iconMaterial = material
                             iconItemModel = icon.model

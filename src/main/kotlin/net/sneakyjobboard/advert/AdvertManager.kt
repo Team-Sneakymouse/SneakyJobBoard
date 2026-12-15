@@ -2,6 +2,7 @@ package net.sneakyjobboard.advert
 
 import net.sneakyjobboard.JobBoardSettings
 import net.sneakyjobboard.SneakyJobBoard
+import net.sneakyjobboard.util.Characters
 import net.sneakyjobboard.util.DisplayStrings
 import net.sneakyjobboard.JobBoardEffects
 import net.sneakyjobboard.ToastIcon
@@ -62,20 +63,21 @@ class AdvertManager : Listener {
     fun getAdvert(uuid: String): Advert? = adverts[uuid]
 
     /**
-     * Gets the collection of currently listed advertisements from online players.
+     * Gets the enabled advertisements on the board: those of online players whose poster is playing the character that
+     * posted them (adverts from before character keying show for any character of their account).
      * @return A mutable collection of advertisements.
      */
     fun getAdverts(): MutableCollection<Advert> {
-        return adverts.values.filter { it.player.isOnline && it.enabled }.toMutableList()
+        return adverts.values.filter { it.player.isOnline && it.enabled && it.isPostedByActiveCharacter() }.toMutableList()
     }
 
     /**
-     * Gets the advertisements for a specific player.
+     * Gets the advertisements the player's current character owns (see [Advert.isOwnedBy]).
      * @param player The player to get advertisements for.
      * @return A mutable collection of advertisements.
      */
     fun getAdvertsForPlayer(player: Player): MutableCollection<Advert> {
-        return adverts.values.filter { it.player == player }.toMutableList()
+        return adverts.values.filter { it.isOwnedBy(player) }.toMutableList()
     }
 
     /**
@@ -110,7 +112,7 @@ class AdvertManager : Listener {
     fun getActiveInvitationsForPlayer(player: Player): List<Invitation> {
         cleanupExpiredInvitations()
         return invitations.values.filter {
-            it.advert.player == player
+            it.advert.isOwnedBy(player)
         }
     }
 
@@ -133,7 +135,7 @@ class AdvertManager : Listener {
 
     @EventHandler
     fun onPlayerJoin(event: PlayerJoinEvent) {
-        // Load player's advertisement history from PostgreSQL
+        // Load the account's adverts from PostgreSQL; which character owns which is filtered in memory.
         SneakyJobBoard.getDatabaseManager().getAdvertHistory(event.player.uniqueId.toString())
     }
 
@@ -212,10 +214,15 @@ data class Invitation(
     }
 }
 
+/**
+ * A player's advert. [player] is the posting account's online player; [characterUuid] is the character that posted it
+ * (null for adverts posted before adverts were keyed on characters, which every character of the account may manage).
+ */
 class Advert(
     var category: AdvertCategory?, val player: Player
 ) {
     var uuid: String = UUID.randomUUID().toString()
+    var characterUuid: String? = Characters.uuidOf(player)
     var recordID = ""
     var name: String = category?.name ?: ""
     var description: String = category?.description ?: ""
@@ -261,6 +268,16 @@ class Advert(
         itemStack.itemMeta = meta
         return itemStack
     }
+
+    /**
+     * Whether [viewer] may see this advert as their own and manage it: the same account, playing the character that
+     * posted it. Legacy adverts without a character belong to every character of the account.
+     */
+    fun isOwnedBy(viewer: Player): Boolean =
+        viewer.uniqueId == player.uniqueId && (characterUuid == null || characterUuid == Characters.uuidOf(viewer))
+
+    /** Whether the poster is currently playing the character that posted this advert (always true for legacy ones). */
+    fun isPostedByActiveCharacter(): Boolean = characterUuid == null || characterUuid == Characters.uuidOf(player)
 
     /** Applies the advert's own item model, or the category icon model when none was chosen. */
     internal fun applyIconModel(meta: ItemMeta) {

@@ -148,6 +148,7 @@ class AdvertManagementListener : Listener {
         ) ?: return
 
         val advert = SneakyJobBoard.getAdvertManager().getAdvert(uuid) ?: return
+        if (!advert.isOwnedBy(player)) return
 
         when (event.click) {
             ClickType.LEFT -> {

@@ -50,7 +50,7 @@ object TextInputDialogs : Listener {
 
     fun createAdvert(player: Player, advert: Advert) {
         open(player, "List Advertisement", "Title", "", "", "Submit") { title, description ->
-            if (advert.player !== player || advert.deleted || SneakyJobBoard.getAdvertManager().getAdvert(advert.uuid) != null) return@open
+            if (advert.player !== player || !advert.isOwnedBy(player) || advert.deleted || SneakyJobBoard.getAdvertManager().getAdvert(advert.uuid) != null) return@open
             if (SneakyJobBoard.getAdvertManager().getAdvertsForPlayer(player).size >= 8) {
                 player.sendMessage(Component.text("You can only have up to 8 active advertisements at a time."))
                 return@open
@@ -63,9 +63,9 @@ object TextInputDialogs : Listener {
     }
 
     fun editAdvert(player: Player, advert: Advert) {
-        if (advert.player !== player) return
+        if (advert.player !== player || !advert.isOwnedBy(player)) return
         open(player, "Edit Advertisement", "Title", advert.name, advert.description, "Save") { title, description ->
-            if (advert.player !== player || advert.deleted || SneakyJobBoard.getAdvertManager().getAdvert(advert.uuid) !== advert) {
+            if (advert.player !== player || !advert.isOwnedBy(player) || advert.deleted || SneakyJobBoard.getAdvertManager().getAdvert(advert.uuid) !== advert) {
                 player.sendMessage(Component.text("This advertisement is no longer available to edit."))
                 return@open
             }

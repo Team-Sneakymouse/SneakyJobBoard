@@ -70,7 +70,7 @@ class JobBoardMigrationTest {
                 .sorted(Comparator.comparingInt { path -> migrationVersion(path.fileName.toString()) })
                 .toList()
         }
-        check(scripts.map { it.fileName.toString() } == listOf("V001__jobboard.sql", "V002__jobboard_outbox_and_align.sql"))
+        check(scripts.map { it.fileName.toString() } == listOf("V001__jobboard.sql", "V002__jobboard_outbox_and_align.sql", "V003__adverts_poster_character.sql"))
         DriverManager.getConnection(url, user, password).use { c ->
             c.autoCommit = false
             c.createStatement().use { it.execute("CREATE SCHEMA lom AUTHORIZATION $user") }
@@ -107,5 +107,20 @@ class JobBoardMigrationTest {
                 assertEquals("create", outbox.getString(1))
             }
         }
+    }
+
+    @Test
+    fun `V003 stores the advert poster character and keeps legacy rows NULL`() {
+        val db = JdbcDb(postgres.jdbcUrl, postgres.username, postgres.password)
+        val store = JobBoardRepository(db, "lom", 50001)
+        store.whenReady().join()
+        val legacy = JobBoardRepository.newId()
+        val owned = JobBoardRepository.newId()
+        store.insert(JobBoardRepository.ADVERTS, legacy, mapOf("uuid" to legacy, "posteruuid" to "account", "name" to "old")).join()
+        store.insert(JobBoardRepository.ADVERTS, owned, mapOf("uuid" to owned, "posteruuid" to "account", "name" to "new",
+            JobBoardRepository.ADVERT_CHARACTER to "character-a")).join()
+        val rows = store.adverts("account").join().associateBy { it["id"] }
+        assertEquals(null, rows.getValue(legacy)[JobBoardRepository.ADVERT_CHARACTER])
+        assertEquals("character-a", rows.getValue(owned)[JobBoardRepository.ADVERT_CHARACTER])
     }
 }

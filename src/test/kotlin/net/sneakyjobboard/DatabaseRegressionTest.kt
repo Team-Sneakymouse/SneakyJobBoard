@@ -61,6 +61,7 @@ class DatabaseRegressionTest {
                 bukkit.`when`<World> { Bukkit.getWorld("world") }.thenReturn(mock(World::class.java))
                 bukkit.`when`<Collection<Player>> { Bukkit.getOnlinePlayers() }.thenReturn(emptyList())
                 val manager = DatabaseManager(store)
+                SneakyJobBoard::class.java.getDeclaredField("databaseManager").apply { isAccessible = true }.set(plugin, manager)
                 tasks.clear()
                 test(Fixture(plugin, store, manager, player, tasks, jobs, adverts))
             }
@@ -221,5 +222,85 @@ class DatabaseRegressionTest {
         f.jobs.cleanup()
         verify(ephemeral).unlist("restart", false); verify(persistent).unlist("restart", false)
         verify(f.store, never()).update(anyString(), anyString(), anyMap<String, Any>())
+    }
+
+    private fun characterAdvertRow(id: String, account: String, character: String?) = mapOf<String, Any?>(
+        "id" to id, "uuid" to id, "serverPort" to 25565, "posteruuid" to account, "name" to id, "category" to "",
+        "description" to id, "posterDisplayString" to "poster", "iconMaterial" to "PAPER", "iconItemModel" to "lom:icons/x",
+        "enabled" to true, "deleted" to false, JobBoardRepository.ADVERT_CHARACTER to character)
+
+    /** Runs [test] with the player's active character set by the returned setter. */
+    private fun withCharacter(test: ((String?) -> Unit) -> Unit) {
+        var active: String? = "character-a"
+        val previous = net.sneakyjobboard.util.Characters.resolver
+        net.sneakyjobboard.util.Characters.resolver = { active }
+        try { test { active = it } } finally { net.sneakyjobboard.util.Characters.resolver = previous }
+    }
+
+    @Test fun `adverts belong to the posting character and legacy NULL rows to every character of the account`() = fixture { f ->
+        withCharacter { play ->
+            val account = f.player.uniqueId.toString()
+            `when`(f.store.adverts(account)).thenReturn(CompletableFuture.completedFuture(listOf(
+                characterAdvertRow("mine", account, "character-a"),
+                characterAdvertRow("alt", account, "character-b"),
+                characterAdvertRow("legacy", account, null))))
+            f.database.getAdvertHistory(account); f.drain()
+            assertEquals(setOf("mine", "legacy"), f.adverts.getAdvertsForPlayer(f.player).map { it.uuid }.toSet())
+            assertEquals(setOf("mine", "legacy"), f.adverts.getAdverts().map { it.uuid }.toSet(), "Only the active character's adverts are on the board")
+            val alt = requireNotNull(f.adverts.getAdvert("alt"))
+            assertFalse(alt.isOwnedBy(f.player))
+            play("character-b")
+            assertEquals(setOf("alt", "legacy"), f.adverts.getAdvertsForPlayer(f.player).map { it.uuid }.toSet())
+            assertTrue(requireNotNull(f.adverts.getAdvert("legacy")).isOwnedBy(f.player))
+            assertFalse(requireNotNull(f.adverts.getAdvert("mine")).isOwnedBy(f.player))
+            // Another account never owns them, whatever character it plays.
+            val other = mock(Player::class.java); `when`(other.uniqueId).thenReturn(UUID.randomUUID())
+            assertFalse(alt.isOwnedBy(other))
+        }
+    }
+
+    @Test fun `a second character on the same account cannot manage another character's advert`() = fixture { f ->
+        withCharacter { play ->
+            val advert = Advert(null, f.player).apply { recordID = "mine"; uuid = "mine" }
+            assertEquals("character-a", advert.characterUuid)
+            f.adverts.list(advert, false)
+            play("character-b")
+            fun click(target: Advert, type: org.bukkit.event.inventory.ClickType) {
+                val holder = mock(net.sneakyjobboard.advert.AdvertManagementInterface::class.java)
+                val inventory = mock(org.bukkit.inventory.Inventory::class.java); `when`(inventory.holder).thenReturn(holder)
+                val item = mock(org.bukkit.inventory.ItemStack::class.java, RETURNS_DEEP_STUBS)
+                `when`(item.itemMeta.persistentDataContainer.get(f.adverts.IDKEY, org.bukkit.persistence.PersistentDataType.STRING)).thenReturn(target.uuid)
+                val event = mock(org.bukkit.event.inventory.InventoryClickEvent::class.java)
+                `when`(event.inventory).thenReturn(inventory); `when`(event.whoClicked).thenReturn(f.player)
+                `when`(event.currentItem).thenReturn(item); `when`(event.click).thenReturn(type)
+                mockConstruction(net.sneakyjobboard.advert.AdvertManagementInterface::class.java) { ui, _ ->
+                    `when`(ui.inventory).thenReturn(mock(org.bukkit.inventory.Inventory::class.java))
+                }.use { net.sneakyjobboard.advert.AdvertManagementListener().onInventoryClick(event) }
+            }
+            click(advert, org.bukkit.event.inventory.ClickType.LEFT)
+            click(advert, org.bukkit.event.inventory.ClickType.DROP)
+            assertTrue(advert.enabled); assertFalse(advert.deleted)
+            assertSame(advert, f.adverts.getAdvert("mine"))
+            assertTrue(f.adverts.getAdvertsForPlayer(f.player).isEmpty())
+            verify(f.store, never()).update(anyString(), anyString(), anyMap<String, Any>())
+            // A legacy advert (no character) stays manageable by this character.
+            val legacy = Advert(null, f.player).apply { recordID = "legacy"; uuid = "legacy"; characterUuid = null }
+            f.adverts.list(legacy, false)
+            click(legacy, org.bukkit.event.inventory.ClickType.LEFT)
+            assertFalse(legacy.enabled)
+            verify(f.store).update(equal(JobBoardRepository.ADVERTS), equal("legacy"), argThat<Map<String, Any>> {
+                it["enabled"] == false && !it.containsKey(JobBoardRepository.ADVERT_CHARACTER)
+            } ?: emptyMap())
+        }
+    }
+
+    @Test fun `new adverts store the account and the character`() = fixture { f ->
+        withCharacter { _ ->
+            val advert = Advert(null, f.player)
+            f.database.listAdvert(advert)
+            verify(f.store).insert(equal(JobBoardRepository.ADVERTS), equal(advert.recordID), argThat<Map<String, Any>> {
+                it["posteruuid"] == f.player.uniqueId.toString() && it[JobBoardRepository.ADVERT_CHARACTER] == "character-a"
+            } ?: emptyMap(), nullable(CompletableFuture::class.java) as CompletableFuture<String>?)
+        }
     }
 }
