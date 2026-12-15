@@ -265,20 +265,11 @@ class DatabaseRegressionTest {
             assertEquals("character-a", advert.characterUuid)
             f.adverts.list(advert, false)
             play("character-b")
-            fun click(target: Advert, type: org.bukkit.event.inventory.ClickType) {
-                val holder = mock(net.sneakyjobboard.advert.AdvertManagementInterface::class.java)
-                val inventory = mock(org.bukkit.inventory.Inventory::class.java); `when`(inventory.holder).thenReturn(holder)
-                val item = mock(org.bukkit.inventory.ItemStack::class.java, RETURNS_DEEP_STUBS)
-                `when`(item.itemMeta.persistentDataContainer.get(f.adverts.IDKEY, org.bukkit.persistence.PersistentDataType.STRING)).thenReturn(target.uuid)
-                val event = mock(org.bukkit.event.inventory.InventoryClickEvent::class.java)
-                `when`(event.inventory).thenReturn(inventory); `when`(event.whoClicked).thenReturn(f.player)
-                `when`(event.currentItem).thenReturn(item); `when`(event.click).thenReturn(type)
-                mockConstruction(net.sneakyjobboard.advert.AdvertManagementInterface::class.java) { ui, _ ->
-                    `when`(ui.inventory).thenReturn(mock(org.bukkit.inventory.Inventory::class.java))
-                }.use { net.sneakyjobboard.advert.AdvertManagementListener().onInventoryClick(event) }
-            }
-            click(advert, org.bukkit.event.inventory.ClickType.LEFT)
-            click(advert, org.bukkit.event.inventory.ClickType.DROP)
+            // The phone's actions (Yellow Pages) refuse it.
+            assertNotNull(f.adverts.setEnabled(f.player, "mine", false))
+            assertNotNull(f.adverts.delete(f.player, "mine"))
+            assertNotNull(f.adverts.edit(f.player, "mine", "Name", "Text"))
+            assertNotNull(f.adverts.setIcon(f.player, "mine", 0))
             assertTrue(advert.enabled); assertFalse(advert.deleted)
             assertSame(advert, f.adverts.getAdvert("mine"))
             assertTrue(f.adverts.getAdvertsForPlayer(f.player).isEmpty())
@@ -286,7 +277,7 @@ class DatabaseRegressionTest {
             // A legacy advert (no character) stays manageable by this character.
             val legacy = Advert(null, f.player).apply { recordID = "legacy"; uuid = "legacy"; characterUuid = null }
             f.adverts.list(legacy, false)
-            click(legacy, org.bukkit.event.inventory.ClickType.LEFT)
+            assertNull(f.adverts.setEnabled(f.player, "legacy", false))
             assertFalse(legacy.enabled)
             verify(f.store).update(equal(JobBoardRepository.ADVERTS), equal("legacy"), argThat<Map<String, Any>> {
                 it["enabled"] == false && !it.containsKey(JobBoardRepository.ADVERT_CHARACTER)
@@ -301,6 +292,27 @@ class DatabaseRegressionTest {
             verify(f.store).insert(equal(JobBoardRepository.ADVERTS), equal(advert.recordID), argThat<Map<String, Any>> {
                 it["posteruuid"] == f.player.uniqueId.toString() && it[JobBoardRepository.ADVERT_CHARACTER] == "character-a"
             } ?: emptyMap(), nullable(CompletableFuture::class.java) as CompletableFuture<String>?)
+        }
+    }
+
+    @Test fun `phone posting checks text, icon and the per-character limit and refuses self invitations`() = fixture { f ->
+        withCharacter { play ->
+            assertNotNull(f.adverts.post(f.player, null, 0, " ", "Text"))
+            assertNotNull(f.adverts.post(f.player, null, 0, "a\nb", "Text"))
+            assertNotNull(f.adverts.post(f.player, null, -1, "Name", "Text"))
+            assertTrue(f.adverts.getAdvertsForPlayer(f.player).isEmpty())
+            repeat(JobBoardSettings.MAX_ADVERTS) { assertNull(f.adverts.post(f.player, null, it, "Name $it", "Text")) }
+            assertNotNull(f.adverts.post(f.player, null, 0, "One too many", "Text"))
+            val mine = f.adverts.getAdvertsForPlayer(f.player)
+            assertEquals(JobBoardSettings.MAX_ADVERTS, mine.size)
+            assertTrue(mine.all { it.characterUuid == "character-a" && it.iconModelId!!.startsWith("lom:icons/jobboard/") })
+            // The account can't answer its own adverts, from any character.
+            play("character-b")
+            assertTrue(f.adverts.getAdvertsForPlayer(f.player).isEmpty())
+            assertNotNull(f.adverts.invite(f.player, mine.first().uuid))
+            assertNotNull(f.adverts.accept(f.player, "no-such-invitation"))
+            // The other character has its own limit.
+            assertNull(f.adverts.post(f.player, null, 0, "Alt", "Text"))
         }
     }
 }

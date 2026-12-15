@@ -6,9 +6,6 @@ import net.sneakyjobboard.util.Characters
 import net.sneakyjobboard.util.DisplayStrings
 import net.sneakyjobboard.JobBoardEffects
 import net.sneakyjobboard.ToastIcon
-import net.sneakyjobboard.util.ItemModelUtility
-import com.sneakyutils.util.TextUtility
-import org.bukkit.Bukkit
 import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.NamespacedKey
@@ -17,20 +14,16 @@ import org.bukkit.event.EventHandler
 import org.bukkit.event.Listener
 import org.bukkit.event.player.PlayerJoinEvent
 import org.bukkit.event.player.PlayerQuitEvent
-import org.bukkit.inventory.ItemStack
-import org.bukkit.inventory.meta.ItemMeta
-import org.bukkit.persistence.PersistentDataType
 import java.util.*
 
 /**
- * Manages the lifecycle and operations of advertisements in the job board system.
- * This class handles listing, unlisting, and dispatching of advertisements, as well as
- * managing invitations between players.
+ * Manages the lifecycle and operations of advertisements: listing, unlisting, invitations and their dispatch.
+ *
+ * Players reach adverts only through the SneakyMobile **Yellow Pages** app, which calls the public methods below by
+ * reflection (README "Phone contract"; `PhoneContractTest` guards the names). Every phone action takes the acting
+ * [Player] and returns null when it was done, or a short reason shown on the phone when it wasn't. Server thread only.
  */
 class AdvertManager : Listener {
-
-    val IDKEY: NamespacedKey = NamespacedKey(SneakyJobBoard.getInstance(), "id")
-    val INVITATION_IDKEY: NamespacedKey = NamespacedKey(SneakyJobBoard.getInstance(), "invitation_id")
 
     private val adverts = mutableMapOf<String, Advert>()
     private val invitations = mutableMapOf<String, Invitation>()
@@ -46,13 +39,14 @@ class AdvertManager : Listener {
     }
 
     /**
-     * Unlists an advertisement from the system.
+     * Unlists an advertisement from the system (soft delete in the database).
      * @param advert The advertisement to unlist
      */
     fun unlist(advert: Advert) {
         advert.deleted = true
         SneakyJobBoard.getDatabaseManager().updateAdvert(advert)
         adverts.remove(advert.uuid)
+        invitations.values.removeIf { it.advert === advert }
     }
 
     /**
@@ -80,6 +74,9 @@ class AdvertManager : Listener {
         return adverts.values.filter { it.isOwnedBy(player) }.toMutableList()
     }
 
+    /** The icons an advert can have ([JobBoardSettings.ADVERT_ICONS]), in order; phone actions pick one by index. */
+    fun getIcons(): List<IconData> = AdvertIcons.all
+
     /**
      * Creates a new invitation for an advertisement.
      * @param advert The advertisement being responded to
@@ -105,15 +102,15 @@ class AdvertManager : Listener {
     fun getInvitation(id: String): Invitation? = invitations[id]
 
     /**
-     * Gets all active invitations for a player.
+     * Gets all active (unexpired) invitations to the adverts the player's current character owns.
      * @param player The player to get invitations for
-     * @return List of active invitations
+     * @return List of active invitations, oldest first
      */
     fun getActiveInvitationsForPlayer(player: Player): List<Invitation> {
         cleanupExpiredInvitations()
         return invitations.values.filter {
             it.advert.isOwnedBy(player)
-        }
+        }.sortedBy { it.startTime }
     }
 
     /**
@@ -146,9 +143,8 @@ class AdvertManager : Listener {
     }
 
     /**
-     * Dispatches a player to the specified advertisement.
+     * Dispatches the advertiser to the invitation: a waypoint to where the inviter stood, and the inviter told.
      * @param invitation The invitation to dispatch to.
-     * @param pl The player to be dispatched.
      */
     fun dispatch(invitation: Invitation) {
         val advertiser = invitation.advert.player
@@ -162,6 +158,107 @@ class AdvertManager : Listener {
             JobBoardEffects.play(JobBoardEffects.DISPATCHED_SELF_OFFLINE, advertiser, target = invitation.location)
         }
     }
+
+    // ------------------------------------------------------------------ phone actions (Yellow Pages)
+
+    /** The advert [uuid] if [player]'s current character owns it and it is still listed. */
+    private fun owned(player: Player, uuid: String): Advert? =
+        adverts[uuid]?.takeIf { it.isOwnedBy(player) && !it.deleted }
+
+    /**
+     * Posts a new advert for [player]'s current character, in category [categoryId] (null or unknown: no category),
+     * with icon [iconIndex] of [getIcons]. Refused past [JobBoardSettings.MAX_ADVERTS] adverts.
+     */
+    fun post(player: Player, categoryId: String?, iconIndex: Int, name: String, description: String): String? {
+        if (!player.isOnline) return "You're not online"
+        if (getAdvertsForPlayer(player).size >= JobBoardSettings.MAX_ADVERTS)
+            return "You can only have ${JobBoardSettings.MAX_ADVERTS} adverts"
+        textProblem(name, description)?.let { return it }
+        val icon = getIcons().getOrNull(iconIndex) ?: return "Pick an icon"
+        val advert = Advert(categoryId?.let { SneakyJobBoard.getAdvertCategoryManager().getCategory(it) }, player)
+        advert.iconMaterial = icon.material
+        advert.iconItemModel = icon.itemModel
+        advert.name = name
+        advert.description = description
+        list(advert)
+        return null
+    }
+
+    /** Changes the name and description of [player]'s advert [uuid]. */
+    fun edit(player: Player, uuid: String, name: String, description: String): String? {
+        val advert = owned(player, uuid) ?: return GONE
+        textProblem(name, description)?.let { return it }
+        advert.name = name
+        advert.description = description
+        SneakyJobBoard.getDatabaseManager().updateAdvert(advert)
+        return null
+    }
+
+    /** Gives [player]'s advert [uuid] icon [iconIndex] of [getIcons]. */
+    fun setIcon(player: Player, uuid: String, iconIndex: Int): String? {
+        val advert = owned(player, uuid) ?: return GONE
+        val icon = getIcons().getOrNull(iconIndex) ?: return "Pick an icon"
+        advert.iconMaterial = icon.material
+        advert.iconItemModel = icon.itemModel
+        SneakyJobBoard.getDatabaseManager().updateAdvert(advert)
+        return null
+    }
+
+    /** Moves [player]'s advert [uuid] to category [categoryId] (null or unknown: no category). */
+    fun setCategory(player: Player, uuid: String, categoryId: String?): String? {
+        val advert = owned(player, uuid) ?: return GONE
+        advert.category = categoryId?.let { SneakyJobBoard.getAdvertCategoryManager().getCategory(it) }
+        SneakyJobBoard.getDatabaseManager().updateAdvert(advert)
+        return null
+    }
+
+    /** Shows ([enabled]) or hides [player]'s advert [uuid] on the board. */
+    fun setEnabled(player: Player, uuid: String, enabled: Boolean): String? {
+        val advert = owned(player, uuid) ?: return GONE
+        advert.enabled = enabled
+        SneakyJobBoard.getDatabaseManager().updateAdvert(advert)
+        return null
+    }
+
+    /** Deletes [player]'s advert [uuid] (soft delete, as before). */
+    fun delete(player: Player, uuid: String): String? {
+        val advert = owned(player, uuid) ?: return GONE
+        unlist(advert)
+        return null
+    }
+
+    /**
+     * [player] answers advert [uuid] on the board: an invitation to its poster from where [player] stands, which the
+     * poster can accept for [JobBoardSettings.INVITATION_EXPIRE_MILLIS]. Not to an advert of their own account.
+     */
+    fun invite(player: Player, uuid: String): String? {
+        val advert = getAdverts().find { it.uuid == uuid } ?: return GONE
+        if (advert.player.uniqueId == player.uniqueId) return "You cannot invite yourself!"
+        createInvitation(advert, player)
+        return null
+    }
+
+    /** [player] accepts invitation [invitationId] to one of their character's adverts: [dispatch]. */
+    fun accept(player: Player, invitationId: String): String? {
+        cleanupExpiredInvitations()
+        val invitation = invitations[invitationId] ?: return "That invitation has expired"
+        if (!invitation.advert.isOwnedBy(player)) return "That invitation isn't yours"
+        dispatch(invitation)
+        return null
+    }
+
+    companion object {
+        private const val GONE = "That advert is gone"
+
+        /** Why an advert's text can't be used, or null: title 1-128 letters on one line, description 1-4096. */
+        fun textProblem(name: String?, description: String?): String? {
+            if (name == null || description == null || name.isBlank() || description.isBlank() ||
+                name.length > 128 || description.length > 4096 || name.any { it == '\n' || it == '\r' } ||
+                (name + description).any { it.isISOControl() && it != '\n' && it != '\t' }
+            ) return "Enter a title (1-128 letters) and a description (1-4096)"
+            return null
+        }
+    }
 }
 
 /**
@@ -172,46 +269,13 @@ data class Invitation(
 ) {
     val id: String = UUID.randomUUID().toString()
     val startTime: Long = System.currentTimeMillis()
-    private val posterString = DisplayStrings.poster(inviter, inviter.name)
-    private val displayStringLocation = DisplayStrings.location(inviter, location)
+    /** Who sent it ([JobBoardSettings.POSTER_STRING] for the inviter's character, at the time). */
+    val inviterString: String = DisplayStrings.poster(inviter, inviter.name)
+    /** Where the inviter stood ([JobBoardSettings.DATABASE_LOCATION], e.g. the district). */
+    val locationName: String = DisplayStrings.location(inviter, location)
 
-    /**
-     * Creates an ItemStack representing this invitation in the UI.
-     * @return The ItemStack for this invitation
-     */
-    fun createDisplayItem(): ItemStack {
-        val itemStack = ItemStack(advert.iconMaterial ?: advert.category?.iconMaterial ?: Material.PAPER)
-        val meta = itemStack.itemMeta
-
-        advert.applyIconModel(meta)
-
-        meta.displayName(TextUtility.convertToComponent("&a${advert.name}"))
-
-        val lore = mutableListOf<String>()
-        lore.add(posterString)
-        lore.add("&eLocation: &b${displayStringLocation}")
-
-        // Calculate time remaining
-        val now = System.currentTimeMillis()
-        val expireDuration = JobBoardSettings.INVITATION_EXPIRE_MILLIS
-        val progress = (now - startTime).toDouble() / expireDuration.toDouble()
-        val barLength = 10
-        val filledBars = (barLength * (1.0 - progress)).toInt().coerceIn(0, barLength)
-        val progressBar = "&a" + "█".repeat(filledBars) + "&7" + "█".repeat(barLength - filledBars)
-        lore.add("&eTime remaining:")
-        lore.add(progressBar)
-
-        meta.lore(lore.map { TextUtility.convertToComponent(it) })
-
-        // Set persistent data
-        val container = meta.persistentDataContainer
-        container.set(
-            SneakyJobBoard.getAdvertManager().INVITATION_IDKEY, PersistentDataType.STRING, id
-        )
-
-        itemStack.itemMeta = meta
-        return itemStack
-    }
+    /** Milliseconds until it expires ([JobBoardSettings.INVITATION_EXPIRE_MILLIS] after it was sent). */
+    val leftMillis: Long get() = startTime + JobBoardSettings.INVITATION_EXPIRE_MILLIS - System.currentTimeMillis()
 }
 
 /**
@@ -233,41 +297,8 @@ class Advert(
     var enabled: Boolean = true
     var deleted: Boolean = false
 
-    /**
-     * Returns the ItemStack that represents this advertisement, including metadata.
-     * @return The item representing this advertisement.
-     */
-    fun getIconItem(): ItemStack {
-        val itemStack = ItemStack(iconMaterial ?: category?.iconMaterial ?: Material.BARRIER)
-        val meta = itemStack.itemMeta ?: return itemStack
-
-        // Set item model, display name, and lore.
-        applyIconModel(meta)
-
-        meta.displayName(TextUtility.convertToComponent("&a${name}"))
-
-        val lore = mutableListOf<String>()
-
-        // Split the description into lines of a maximum length
-        val descriptionLines = TextUtility.splitIntoLines(description, 30)
-
-        // Add each line of the description to the lore
-        for (line in descriptionLines) {
-            lore.add("&e$line")
-        }
-
-        lore.add(posterString)
-        lore.add("&7Click to send an invitation!")
-
-        meta.lore(lore.map { TextUtility.convertToComponent(it) })
-
-        // Set persistent data.
-        val persistentData = meta.persistentDataContainer
-        persistentData.set(SneakyJobBoard.getAdvertManager().IDKEY, PersistentDataType.STRING, uuid)
-
-        itemStack.itemMeta = meta
-        return itemStack
-    }
+    /** The item model the advert shows: its own, else its category's (e.g. `lom:icons/jobboard/bluefist`), or null. */
+    val iconModelId: String? get() = (iconItemModel ?: category?.iconModel?.itemModel)?.toString()
 
     /**
      * Whether [viewer] may see this advert as their own and manage it: the same account, playing the character that
@@ -279,14 +310,7 @@ class Advert(
     /** Whether the poster is currently playing the character that posted this advert (always true for legacy ones). */
     fun isPostedByActiveCharacter(): Boolean = characterUuid == null || characterUuid == Characters.uuidOf(player)
 
-    /** Applies the advert's own item model, or the category icon model when none was chosen. */
-    internal fun applyIconModel(meta: ItemMeta) {
-        val own = iconItemModel
-        if (own != null) meta.setItemModel(own)
-        else category?.iconModel?.let { ItemModelUtility.applyModel(meta, it, player) }
-    }
-
-    /** The advert's toast icon: material + item model, resolved like [getIconItem]. */
+    /** The advert's toast icon: its material + item model, else the category's. */
     internal fun toastIcon(): ToastIcon = ToastIcon(
         iconMaterial ?: category?.iconMaterial ?: Material.BARRIER,
         iconItemModel ?: category?.iconModel?.itemModel

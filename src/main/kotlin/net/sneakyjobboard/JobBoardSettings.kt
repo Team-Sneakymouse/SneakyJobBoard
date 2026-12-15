@@ -5,7 +5,7 @@ import org.bukkit.Material
 /**
  * Every SneakyJobBoard setting, hard-coded (team rule: no config.yml in our plugins). The values are the live server's
  * former `plugins/SneakyJobBoard/config.yml` as of 2026-12-14 (dev was identical), in the same order. Settings that only
- * the retired map boards, `/jobboard` menu, job category picker and Dynmap markers used were dropped with them.
+ * the retired map boards, `/jobboard` menu, job category picker, Dynmap markers and advert chest menus used were dropped with them.
  *
  * Change a value here, then commit and push: that is how it reaches the servers.
  */
@@ -16,6 +16,9 @@ object JobBoardSettings {
 
     /** How long an advert invitation stays open, in milliseconds. */
     const val INVITATION_EXPIRE_MILLIS = 300000L
+
+    /** How many adverts one character may have (enabled or not). */
+    const val MAX_ADVERTS = 8
 
     /** PostgreSQL schema holding the job board tables (operator-provisioned; see docs/postgresql-migration.md). */
     const val DATABASE_SCHEMA = "lom"
@@ -175,29 +178,6 @@ object JobBoardSettings {
     )
 
     /**
-     * Extra buttons on the advert board. `consoleCommand` runs as the console with `[playerName]` replaced by the
-     * clicker's name; a button with an empty name has no tooltip.
-     */
-    val ADVERT_BOARD_BUTTONS: List<AdvertBoardButtonSpec> = listOf(
-        AdvertBoardButtonSpec(
-            "gui", slot = 0, name = "", description = "", material = Material.JIGSAW,
-            itemModel = "lom:jobboard", customModelData = listOf("people"), consoleCommand = null
-        ),
-        AdvertBoardButtonSpec(
-            "manage-adverts", slot = 6, name = "&aManage Adverts", description = "&eManage your service adverts.", material = Material.ANVIL,
-            itemModel = null, customModelData = emptyList(), consoleCommand = "manageadverts [playerName]"
-        ),
-        AdvertBoardButtonSpec(
-            "invitations", slot = 7, name = "&aInvitations", description = "&eView your received invitations.", material = Material.PAPER,
-            itemModel = null, customModelData = emptyList(), consoleCommand = "invitations [playerName]"
-        ),
-        AdvertBoardButtonSpec(
-            "list-advert", slot = 8, name = "&aPost New Advert", description = "&ePost a new service advert.", material = Material.RABBIT_FOOT,
-            itemModel = "lom:items/scroll3", customModelData = emptyList(), consoleCommand = "listadvert [playerName]"
-        ),
-    )
-
-    /**
      * What a player sees at each step (see [JobBoardEffects]). A step can have a chat `message`, a `toast` (keep player
      * names out of toast text: each distinct text is one hidden advancement), `sounds` and a SneakyUtils `waypoint`
      * path style. Every step gets `%player%`.
@@ -220,7 +200,7 @@ object JobBoardSettings {
             toast = "&eA player has accepted your job listing."
         ),
         JobBoardEffects.INVITATION_RECEIVED to EffectSpec(
-            message = "&eYou have received an invitation. Use &3`/invitations`&e to check.",
+            message = "&eYou have received an invitation. Open &3Yellow Pages&e on your phone to answer it.",
             toast = "&eYou have received an invitation."
         ),
         JobBoardEffects.ADVERT_DISPATCHED_OTHER to EffectSpec(
@@ -250,18 +230,6 @@ data class AdvertCategorySpec(
     val description: String,
     val iconMaterial: Material,
     val iconItemModel: String?,
-)
-
-/** An extra advert board button. */
-data class AdvertBoardButtonSpec(
-    val id: String,
-    val slot: Int,
-    val name: String,
-    val description: String,
-    val material: Material,
-    val itemModel: String?,
-    val customModelData: List<String>,
-    val consoleCommand: String?,
 )
 
 /** One effects step. */

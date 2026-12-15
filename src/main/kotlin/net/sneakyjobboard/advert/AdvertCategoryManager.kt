@@ -31,7 +31,12 @@ class AdvertCategoryManager(specs: List<AdvertCategorySpec> = JobBoardSettings.A
         return advertCategories
     }
 
-    fun getCategory(id: String): AdvertCategory? = advertCategories[id]
+    /**
+     * The category with this id. Stored adverts carry the category's display name, so a name matches too (case
+     * ignored); without that, a categorised advert came back uncategorised after a relog.
+     */
+    fun getCategory(id: String): AdvertCategory? =
+        advertCategories[id] ?: advertCategories.values.find { it.name.equals(id, ignoreCase = true) }
 }
 
 /**

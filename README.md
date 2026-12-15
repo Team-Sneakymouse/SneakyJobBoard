@@ -3,22 +3,17 @@
 The LoM2 job board backend. Jobs are shown, posted, accepted and taken down only in the **SneakyMobile Job Board app**
 (phone), which drives this plugin by reflection. The plugin owns the job data: categories, the live job list with
 expiry, PostgreSQL persistence (and through it Discord/phone delivery), startup restoration, dispatch effects and
-PlaceholderAPI placeholders. Player **adverts** and invitations also live here and still have their own chest GUIs
-until the phone gets an adverts app.
+PlaceholderAPI placeholders. Player **adverts** and their invitations also live here; they are browsed, answered, posted
+and managed only in the **SneakyMobile Yellow Pages app**, the same way.
 
 The in-world map boards, the `/jobboard` start screen, `/listjob`, `/unlistjob`, `/jobhistory` (with the job category
 picker and job history) and the Dynmap markers were retired on 2026-12-14.
 
 ## Commands
 
-| Command | Does |
-| --- | --- |
-| `/adverts` | Opens the advert board (was `/jobboard people`) |
-| `/listadvert` | Posts an advert: icon picker, then a title/description dialog |
-| `/manageadverts` | Enable/disable, delete or edit your adverts |
-| `/invitations` | Invitations other players sent through your adverts |
-
-Each needs `sneakyjobboard.command.<name>`. From the console the first argument names the player.
+None. The advert chest menus (board, icon picker, edit, management, invitations) and their commands `/adverts`,
+`/listadvert`, `/manageadverts` and `/invitations` (with their `sneakyjobboard.command.*` permissions) were retired on
+2026-12-14 for the phone's Yellow Pages app.
 
 Placeholders: `%sneakyjobboard_listed_jobs%`, `%sneakyjobboard_listed_adverts%`.
 
@@ -26,7 +21,7 @@ Placeholders: `%sneakyjobboard_listed_jobs%`, `%sneakyjobboard_listed_adverts%`.
 
 There is no config.yml (team rule). Every setting is hard-coded in
 [`JobBoardSettings.kt`](src/main/kotlin/net/sneakyjobboard/JobBoardSettings.kt), seeded from the live config of
-2026-12-14: job categories (in order), advert categories, advert icons, advert board buttons, effects (chat, toast,
+2026-12-14: job categories (in order), advert categories, advert icons, the advert limit (8 a character), effects (chat, toast,
 sound, waypoint per step), the poster/location display strings, the database schema and the invitation expiry. Change
 a value there and push; the plugin writes nothing to its data folder.
 
@@ -44,6 +39,19 @@ SneakyMobile's `integration/JobBoards.java` finds methods by **name and argument
   `unlist(String, Boolean)`
 - `JobManager`: `getJobs()`, `list(job, Boolean)`, `dispatch(String, Player)`; `DatabaseManager.listJob(job)`
 - `util.ItemModelUtility` (Kotlin object, `INSTANCE`): `applyModel(meta, ItemModelDefinition, Player?)`
+
+Yellow Pages (`integration/YellowPages.java`) uses, the same way:
+
+- `SneakyJobBoard.Companion`: `getAdvertManager()`, `getAdvertCategoryManager()`
+- `AdvertCategoryManager.getAdvertCategories()` (declared order); `AdvertCategory`: `getId`, `getName`, `getDescription`,
+  `getIconModel` (`ItemModelDefinition.getItemModel`)
+- `AdvertManager`: `getAdverts()` (what the board shows), `getAdvertsForPlayer(Player)` (the character's own),
+  `getIcons()` (`IconData.getItemModel`), `getActiveInvitationsForPlayer(Player)`, and the actions, each returning null
+  when done or a reason to show: `post(player, categoryId?, iconIndex, name, description)`, `edit(player, uuid, name,
+  description)`, `setIcon(player, uuid, iconIndex)`, `setCategory(player, uuid, categoryId?)`, `setEnabled(player, uuid,
+  Boolean)`, `delete(player, uuid)`, `invite(player, uuid)`, `accept(player, invitationId)`
+- `Advert`: `getUuid`, `getName`, `getDescription`, `getCategory`, `getPosterString`, `getIconModelId`, `getEnabled`,
+  `isOwnedBy(Player)`; `Invitation`: `getId`, `getAdvert`, `getInviterString`, `getLocationName`, `getLeftMillis`
 
 `PhoneContractTest` checks these. Don't add another public method with the same name and argument count as one above.
 

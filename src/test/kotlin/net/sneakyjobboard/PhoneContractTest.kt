@@ -36,6 +36,36 @@ class PhoneContractTest {
             it.parameterTypes[1] == net.sneakyjobboard.util.ItemModelDefinition::class.java })
     }
 
+    /** SneakyMobile's Yellow Pages app (integration/YellowPages.java) drives the adverts the same way. */
+    @Test fun `reflection entry points the Yellow Pages app calls still exist`() {
+        val companion = SneakyJobBoard::class.java.getField("Companion").type
+        assertTrue(methods(companion).containsAll(setOf("getAdvertManager" to 0, "getAdvertCategoryManager" to 0)))
+        assertTrue(methods(net.sneakyjobboard.advert.AdvertCategoryManager::class.java).contains("getAdvertCategories" to 0))
+        assertTrue(methods(net.sneakyjobboard.advert.AdvertCategory::class.java).containsAll(setOf(
+            "getId" to 0, "getName" to 0, "getDescription" to 0, "getIconModel" to 0)))
+        assertTrue(methods(net.sneakyjobboard.util.ItemModelDefinition::class.java).contains("getItemModel" to 0))
+        val manager = methods(net.sneakyjobboard.advert.AdvertManager::class.java)
+        assertTrue(manager.containsAll(setOf("getAdverts" to 0, "getAdvertsForPlayer" to 1, "getIcons" to 0,
+            "getActiveInvitationsForPlayer" to 1, "post" to 5, "edit" to 4, "setIcon" to 3, "setCategory" to 3,
+            "setEnabled" to 3, "delete" to 2, "invite" to 2, "accept" to 2)))
+        // matched by name and argument count only: no overloads with the same count
+        for (name in listOf("post", "edit", "setIcon", "setCategory", "setEnabled", "delete", "invite", "accept"))
+            assertEquals(1, net.sneakyjobboard.advert.AdvertManager::class.java.methods.count { it.name == name }, name)
+        for ((name, types) in mapOf(
+            "post" to listOf(Player::class.java, String::class.java, Int::class.javaPrimitiveType, String::class.java, String::class.java),
+            "setEnabled" to listOf(Player::class.java, String::class.java, Boolean::class.javaPrimitiveType),
+            "setIcon" to listOf(Player::class.java, String::class.java, Int::class.javaPrimitiveType)))
+            assertEquals(types, net.sneakyjobboard.advert.AdvertManager::class.java.methods.single { it.name == name }.parameterTypes.toList(), name)
+        assertTrue(methods(net.sneakyjobboard.advert.Advert::class.java).containsAll(setOf(
+            "getUuid" to 0, "getName" to 0, "getDescription" to 0, "getCategory" to 0, "getPosterString" to 0,
+            "getIconModelId" to 0, "getEnabled" to 0, "isOwnedBy" to 1)))
+        assertTrue(methods(net.sneakyjobboard.advert.IconData::class.java).contains("getItemModel" to 0))
+        assertTrue(methods(net.sneakyjobboard.advert.Invitation::class.java).containsAll(setOf(
+            "getId" to 0, "getAdvert" to 0, "getInviterString" to 0, "getLocationName" to 0, "getLeftMillis" to 0)))
+        assertEquals(300000L, JobBoardSettings.INVITATION_EXPIRE_MILLIS)
+        assertEquals(24, net.sneakyjobboard.advert.AdvertIcons.all.size)
+    }
+
     @Test fun `job categories keep the live order, stamps and overrides`() {
         val categories = JobCategoryManager().getJobCategories()
         assertTrue(categories is LinkedHashMap)

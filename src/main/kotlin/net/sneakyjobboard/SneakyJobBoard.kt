@@ -1,16 +1,9 @@
 package net.sneakyjobboard
 
-import net.sneakyjobboard.dialog.TextInputDialogs
-import net.sneakyjobboard.commands.*
 import net.sneakyjobboard.job.JobCategoryManager
 import net.sneakyjobboard.job.JobManager
 import net.sneakyjobboard.advert.AdvertCategoryManager
 import net.sneakyjobboard.advert.AdvertManager
-import net.sneakyjobboard.advert.AdvertBoardListener
-import net.sneakyjobboard.advert.AdvertIconSelectorListener
-import net.sneakyjobboard.advert.AdvertInvitationListener
-import net.sneakyjobboard.advert.AdvertManagementListener
-import net.sneakyjobboard.advert.AdvertEditListener
 import com.sneakydb.SneakyDBProvider
 import org.bukkit.Bukkit
 import org.bukkit.event.EventHandler
@@ -21,8 +14,8 @@ import org.bukkit.plugin.java.JavaPlugin
 
 /**
  * Main plugin class for SneakyJobBoard.
- * Jobs are shown and posted only through the SneakyMobile Job Board app, which reaches this plugin by reflection through
- * the companion's getters (see README "Phone contract"). Settings are hard-coded in [JobBoardSettings]; the plugin
+ * Jobs are shown and posted only through the SneakyMobile Job Board app, and adverts only through its Yellow Pages app;
+ * both reach this plugin by reflection through the companion's getters (see README "Phone contract"). Settings are hard-coded in [JobBoardSettings]; the plugin
  * writes nothing to its data folder.
  */
 class SneakyJobBoard : JavaPlugin(), Listener {
@@ -44,7 +37,7 @@ class SneakyJobBoard : JavaPlugin(), Listener {
     /**
      * Performs plugin setup on enable:
      * - Initializes managers and starts the database migration
-     * - Registers the advert commands and listeners
+     * - Registers the listeners (no commands: jobs and adverts are phone apps)
      * - Sets up permissions
      * - Integrates with PlaceholderAPI if available
      */
@@ -68,24 +61,12 @@ class SneakyJobBoard : JavaPlugin(), Listener {
         advertCategoryManager = AdvertCategoryManager()
         advertManager = AdvertManager()
 
-        server.commandMap.register(IDENTIFIER, CommandAdverts())
-        server.commandMap.register(IDENTIFIER, CommandListAdvert())
-        server.commandMap.register(IDENTIFIER, CommandInvitations())
-        server.commandMap.register(IDENTIFIER, CommandManageAdverts())
-
         server.pluginManager.registerEvents(jobManager, this)
         server.pluginManager.registerEvents(PluginListener(this), this)
-        server.pluginManager.registerEvents(AdvertBoardListener(), this)
-        server.pluginManager.registerEvents(AdvertIconSelectorListener(), this)
-        server.pluginManager.registerEvents(AdvertInvitationListener(), this)
         server.pluginManager.registerEvents(advertManager, this)
-        server.pluginManager.registerEvents(AdvertManagementListener(), this)
-        server.pluginManager.registerEvents(AdvertEditListener(), this)
-        server.pluginManager.registerEvents(TextInputDialogs, this)
 
         server.pluginManager.addPermission(Permission("$IDENTIFIER.*"))
         server.pluginManager.addPermission(Permission("$IDENTIFIER.admin"))
-        server.pluginManager.addPermission(Permission("$IDENTIFIER.command.*"))
 
         val papiPlugin = Bukkit.getServer().pluginManager.getPlugin("PlaceholderAPI")
         if (papiPlugin != null && papiPlugin.isEnabled) {

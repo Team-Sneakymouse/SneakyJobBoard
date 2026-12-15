@@ -1,6 +1,7 @@
 package net.sneakyjobboard
 
-import net.sneakyjobboard.advert.AdvertIconSelector
+import net.sneakyjobboard.advert.AdvertIcons
+import net.sneakyjobboard.advert.IconData
 import net.sneakyjobboard.job.JobCategory
 import net.sneakyjobboard.util.ConfiguredCustomModelData
 import net.sneakyjobboard.util.ItemModelDefinition
@@ -66,14 +67,14 @@ class LegacyItemModelsTest {
             Material.RED_STAINED_GLASS_PANE to listOf("lom:icons/jobboard/bluefist", "2002-2003"),
             Material.JIGSAW to listOf("1", "lom:icons/grayscale/airtime"),
         )
-        val icons = AdvertIconSelector.readIcons(table)
+        val icons = AdvertIcons.readIcons(table)
         assertEquals(
             listOf(
-                AdvertIconSelector.IconData(Material.RED_STAINED_GLASS_PANE, key("lom:icons/jobboard/bluefist")),
-                AdvertIconSelector.IconData(Material.RED_STAINED_GLASS_PANE, key("lom:icons/jobboard/blueharp")),
-                AdvertIconSelector.IconData(Material.RED_STAINED_GLASS_PANE, key("lom:icons/jobboard/bluemagic")),
-                AdvertIconSelector.IconData(Material.JIGSAW, key("lom:icons/grayscale/1111")),
-                AdvertIconSelector.IconData(Material.JIGSAW, key("lom:icons/grayscale/airtime"))
+                IconData(Material.RED_STAINED_GLASS_PANE, key("lom:icons/jobboard/bluefist")),
+                IconData(Material.RED_STAINED_GLASS_PANE, key("lom:icons/jobboard/blueharp")),
+                IconData(Material.RED_STAINED_GLASS_PANE, key("lom:icons/jobboard/bluemagic")),
+                IconData(Material.JIGSAW, key("lom:icons/grayscale/1111")),
+                IconData(Material.JIGSAW, key("lom:icons/grayscale/airtime"))
             ),
             icons
         )
