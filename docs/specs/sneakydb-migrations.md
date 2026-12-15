@@ -19,6 +19,7 @@ Adopt [team database migrations](https://github.com/Team-Sneakymouse/team-develo
 |--------|---------|
 | `V001__jobboard.sql` | **Live baseline (2026-11-17):** `lom2_listed_jobs` / `lom2_adverts` as on `team_sneakymouse`, plus Live indexes and `lom.touch_updated` triggers. No outbox. |
 | `V002__jobboard_outbox_and_align.sql` | Align column types/nullability/checks with the plugin contract; add outbox, deliveries, phone receipts, and `capture_job_event`. **Breaking** retypes. |
+| `V003__adverts_poster_character.sql` | Add nullable `lom2_adverts."posterCharacterUuid"`: adverts belong to the posting character; `posteruuid` stays the account. NULL = posted before this script, owned by every character of the account. Additive, not breaking; no triggers read adverts. |
 
 ## Evidence (V001 vs Live)
 

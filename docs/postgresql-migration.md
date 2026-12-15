@@ -15,7 +15,7 @@ listing/edit/end (main-thread snapshot, preassigned record ID)
 
 The plugin applies its own schema through SneakyDB migrations (`src/resources/db/migrations/`; see `docs/specs/sneakydb-migrations.md`). It does not write the outbox directly nor call a notification HTTP endpoint. Skin images retain their existing HTTP download behavior, with bounded connection/read timeouts and worker-only image processing. All player, location, placeholder, category, inventory and manager access happens on the Paper thread. Queued results are fenced against manager close, stale requests, logout/reconnect and replacing an active job/advert.
 
-`database-schema` defaults to `lom`; only lowercase SQL identifiers matching `[a-z_][a-z0-9_]{0,62}` are accepted. Table names are fixed: `lom2_listed_jobs` and `lom2_adverts`. All values are JDBC parameters and camelCase identifiers are quoted. Queries and updates require the exact positive Paper backend listening port, **not the proxy port**. Backends sharing these tables must use distinct ports.
+The schema is `JobBoardSettings.DATABASE_SCHEMA` (hard-coded `lom`; the plugin has no config.yml); only lowercase SQL identifiers matching `[a-z_][a-z0-9_]{0,62}` are accepted. Table names are fixed: `lom2_listed_jobs` and `lom2_adverts`. All values are JDBC parameters and camelCase identifiers are quoted. Queries and updates require the exact positive Paper backend listening port, **not the proxy port**. Backends sharing these tables must use distinct ports.
 
 ## Frozen schema authority
 
@@ -23,8 +23,9 @@ Canonical DDL is **`V001__jobboard.sql`** (Live baseline) plus **`V002__jobboard
 
 - IDs are consumer-generated 15-character lowercase alphanumeric text; imports retain their IDs. INSERT uses `RETURNING id`. Job/advert UUIDs remain text with no new uniqueness assumption.
 - Jobs retain `serverPort`, UUID/category/poster/display/icon/location fields, epoch-millisecond `startTime`/`durationMillis`, tracking/persist, name/description, Discord icon/message ID and end time/reason. `created`/`updated` are database-managed timestamps. `endTime` remains numeric, not an integer-only schema conversion.
-- Adverts retain UUID, category, `posteruuid`, poster display, name/description, material/model data, enabled/deleted and timestamps. `serverPort integer default 0` is the deliberate ownership extension. The integer Minecraft UI projection of imported numeric model data does not overwrite its original fractional value on unrelated edits; explicitly changing the model selects an integer value.
+- Adverts retain UUID, category, `posteruuid` (the account), poster display, name/description, material/model data, enabled/deleted and timestamps. `serverPort integer default 0` is the deliberate ownership extension. The integer Minecraft UI projection of imported numeric model data does not overwrite its original fractional value on unrelated edits; explicitly changing the model selects an integer value.
 - Advert icons are stored as an **item-model id** in the additive `"iconItemModel" text NOT NULL DEFAULT ''` column (see below). The numeric `iconCustomModelData` column is now legacy read-only data: the plugin never writes it.
+- Since V003 adverts also store `"posterCharacterUuid"`, the posting character. Ownership checks match it against the player's active character; NULL rows (posted before V003) belong to every character of the account, and the plugin never fills them in.
 - The plugin never updates `discordMessageId`. Hooks owns the atomic message-ID-only acknowledgement. Ending jobs updates only end fields and requires both ID and backend port.
 
 ## Operator sequence — do not run as part of a plugin build
@@ -33,7 +34,7 @@ Canonical DDL is **`V001__jobboard.sql`** (Live baseline) plus **`V002__jobboard
 2. Ensure schema `lom` exists. On **new** databases, SneakyDB applies V001 then V002 at startup (`migrations.mode: apply` on one server). On **Live** matching V001, record version 1 with a null checksum so apply fills it and runs V002 (see `docs/specs/sneakydb-migrations.md`). Grant the runtime role schema `USAGE`, table SELECT/INSERT/UPDATE on jobs/adverts, and the reviewed outbox trigger permissions (`sql/jobboard-plugin-grants.sql` in psql-hooks, after replacing the role name).
 3. Import **all historical jobs and adverts**, preserving IDs, UUIDs, timestamps, end fields, numeric model data and Discord message IDs. Suppress/install delivery triggers after copy: historical creates must not generate notifications automatically. An explicit operator seed is required if active imported missing-message jobs should be announced.
 4. **Explicitly assign legacy adverts to a verified backend port.** Previous adverts had no ownership field; imported `serverPort = 0`/NULL rows remain invisible and uneditable by all backends until an operator establishes ownership. Do not assign them automatically to the first server to boot. Existing jobs with missing/zero port likewise remain unowned. This is an intentional policy change, not data deletion.
-5. Rename presentation settings without changing their values: `pocketbase-poster` -> `database-poster`, `pocketbase-location` -> `database-location`. Remove old collection/records-URL settings and set `database-schema: lom`. Presentation settings also supply invitation/job dispatch locations. Old keys are not silently used as connection configuration; manually copying them preserves customization.
+5. Presentation settings (`DATABASE_POSTER`, `DATABASE_LOCATION`) and the schema are hard-coded in `JobBoardSettings.kt` (formerly config.yml keys `database-poster`, `database-location`, `database-schema`).
 6. Install the matching SneakyDB runtime and this plugin only after schema/permissions/import checks. Enable hooks' PostgreSQL outbox worker and the updated Discord claim/ack consumer together. The externally delivered live backend is port **50001**; dev/legacy records must never reach Discord/phone outputs. No shared-secret HTTP configuration belongs in SneakyJobBoard.
 7. Validate read-only preflight and startup reconciliation; then explicitly verify in-game and end-to-end delivery below. Do not retire PocketBase until soak and rollback approval.
 
@@ -56,7 +57,7 @@ Adverts used to store an integer `iconCustomModelData`; the integer cannot be ap
 
 Rows of offline players, deleted rows and rows owned by other ports are converted when (and only when) their owner backend loads them; until then they keep resolving through step 2, so the stored integer stays the source of truth for them. The integer column is never cleared, so rolling back to the previous plugin build shows (at worst) the old integer icons for unconverted rows and the plain material for rows created after the upgrade.
 
-Toasts (`effects.<step>.toast` in config.yml, shown through SneakyUtils `Toasts`) use the advert's or category's material and item model. Job categories configured with only a legacy integer resolve it through the bundled legacy mapping for the toast.
+Toasts (`JobBoardSettings.EFFECTS`, shown through SneakyUtils `Toasts`) use the advert's or category's material and item model. Job categories configured with only a legacy integer resolve it through the bundled legacy mapping for the toast.
 
 ## Readiness, ordering and failure behavior
 
@@ -69,8 +70,7 @@ Record IDs and all Bukkit-derived values are captured before dispatch. An immedi
 Automated tests use the actual repository SQL builder and manager/UI paths with mocked SneakyDB/Bukkit boundaries; these are **not a live PostgreSQL or Paper test**. Cross-service PostgreSQL DDL/trigger/claim integration belongs to the companion hooks change.
 
 - Start before/after delayed SneakyDB readiness; verify failures are visible without credentials in logs and no DDL permissions are needed.
-- List a job then immediately unlist/expire; inspect canonical create/end order and Discord/phone work. Preserve names/descriptions, player face icon, district placeholders and tracking updates.
+- List a job from the phone then immediately take it down/expire; inspect canonical create/end order and Discord/phone work. Preserve names/descriptions, player face icon and district placeholders.
 - Restart and same-JVM re-enable with owned persistent/ephemeral, expired and invalid-category/location jobs; confirm no foreign/legacy backend modifications.
-- Open/relist the nine unique newest owned history entries; log out or issue a newer request before completion and ensure no stale inventory opens.
 - Create/edit/enable/disable/delete adverts immediately, then reconnect/re-enable; check icons (item models, incl. rows that only had `iconCustomModelData` converting once), categories, invitation delivery and dispatch. Confirm zero/NULL legacy adverts stay hidden before explicit operator assignment and foreign adverts never load.
 - Test DB outage/failed create and inspect uncertain state manually before retrying. Exercise imported existing Discord IDs, create/end notification order and hooks' phone retry policy separately.

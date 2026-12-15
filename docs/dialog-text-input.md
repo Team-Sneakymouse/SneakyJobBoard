@@ -1,5 +1,7 @@
 # Native text input dialogs
 
+> **2026-12-14:** `/listjob`, `/unlistjob` and the job dialog were removed; jobs are posted from the SneakyMobile phone app. The job parts below are history. The advert create/edit dialogs still work as described.
+
 ## Behavior
 
 - `/listjob` without explicit text opens one dialog with Name and multiline Description, Submit and Cancel.
