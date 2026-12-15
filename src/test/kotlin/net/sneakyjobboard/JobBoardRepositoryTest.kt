@@ -44,8 +44,10 @@ class JobBoardRepositoryTest {
         verify(api).execute(equal("UPDATE \"lom\".\"lom2_listed_jobs\" SET \"endTime\" = ?, \"endReason\" = ? WHERE id = ? AND \"serverPort\" = ?"), equal(listOf(12L, "unlisted", "abc123abc123abc", 50001)))
     }
 
-    @Test fun `advert reads use bound account and exact port without SQL interpolation`() {
+    @Test fun `history uses bound player and exact port without SQL interpolation`() {
         val api = api(); val store = JobBoardRepository(api, "lom", 25565)
+        store.history("O'Brien").join()
+        verify(api).query(equal("SELECT * FROM \"lom\".\"lom2_listed_jobs\" WHERE poster = ? AND \"serverPort\" = ? ORDER BY created DESC, id DESC"), equal(listOf("O'Brien", 25565)))
         store.adverts("poster").join()
         verify(api).query(equal("SELECT * FROM \"lom\".\"lom2_adverts\" WHERE posteruuid = ? AND deleted = false AND \"serverPort\" = ? ORDER BY created DESC, id DESC"), equal(listOf("poster", 25565)))
     }
@@ -97,7 +99,7 @@ class JobBoardRepositoryTest {
         val api = api()
         `when`(api.whenReady()).thenReturn(CompletableFuture.failedFuture(IllegalStateException("not ready")))
         val store = JobBoardRepository(api, "lom", 50001)
-        assertThrows(Exception::class.java) { store.adverts("player").join() }
+        assertThrows(Exception::class.java) { store.history("player").join() }
         verify(api, never()).query(anyString(), anyList<Any>())
     }
 

@@ -1,0 +1,362 @@
+## The string that is used to append the poster to a listing. Supports placeholders and color codes. "[playerName]" will also work, even without PAPI installed.
+poster-string: "&eFom: &b%sneakycharacters_character_name_noformat%"
+## The duration in millis that represents 100% scale on the duration-based scaling feature. Set to 0 to disable duration-based scaling.
+duration-scale-base-duration: 1800000
+## The minimum and maximum multiplier that duration-based scaling is allowed to scale up to, if duration-based scaling is active.
+duration-scale-scale-min: 0.1
+duration-scale-scale-max: 2
+## The interval (in ticks) that the location of job board icons will be updated for Tracking jobs
+tracking-jobs-update-interval: 100
+
+## The duration in milliseconds after which an invitation expires
+invitation-expire-duration: 300000
+
+## SneakyDB owns connection settings and credentials. Operators provision canonical tables/triggers.
+## Read-only startup preflight never creates schema. See docs/postgresql-migration.md.
+## Each backend owns ONLY rows with its exact nonzero Paper listening port, including adverts.
+database-schema: "lom"
+## The poster display string that is stored in PostgreSQL. Supports placeholders. "[playerName]" will also work, even without PAPI installed.
+database-poster: "From: %sneakycharacters_character_name_noformat%"
+## The location display string that is stored in PostgreSQL. Supports placeholders. "[x]", "[y]", "[z]" will also work, even without PAPI installed.
+database-location: "%sneakyplots_district_name%"
+
+## The block coordinates of the central point on the map itemframe. Used to determine itemsdisplay positions
+## The scale, rotation and facing of the map itemframe are determined automatically
+## The fifth optional boolean can be used to make a board non-interactable: It will show icons, but will not open the job board UI when right-clicked
+## The sixth optional integer is a scale override. This can be used when you use something other than a standard minecraft map, such as an ImageFrame
+## The seventh optional double can be used to add an isometric angle to the map, for when you are using an imageframe of an isometric projection. This is the angle between the projected Y and projected X, or projected Y and projected Z axis.
+## This is a string list, and can support multiple boards at once
+map-central-vectors:
+    - world,0,0,0
+    - world,0,0,0,FALSE
+    - world,0,0,0,FALSE,128
+    - world,0,0,0,FALSE,128,62.5
+
+## The world block coordinates that are represented by the map-central-vectors.
+## This is a string list, in case different boards have different maps on them. But if a board does not have a matching world vector, it will use the last vector on the list.
+world-central-vectors:
+    - world,0,0,0
+
+## Extra buttons to add to the job board.
+## command-console is run on the console and replaces "[playerName]" with the name of the clicker.
+## icon-item-model optionally sets the item's namespaced item-model component.
+## icon-custom-model-data accepts either a number or a quoted string.
+## Lists may mix both types. Numeric placeholder results are stored as numbers.
+job-board-extra-buttons:
+    list-advert:
+        slot: 5
+        name: "&aPost New Advert"
+        description: "&ePost a new service advert."
+        icon-material: "jigsaw"
+        icon-item-model: "lom:icons/grayscale/aerialdodge"
+        show-on-board-interact: false
+        command-console: "listadvert [playerName]"
+    list-1800000:
+        slot: 8
+        name: "&aPost New Job"
+        description: "&ePost a 30 minute job listing."
+        icon-material: "jigsaw"
+        icon-item-model: "lom:icons/grayscale/1111"
+        show-on-board-interact: false
+        command-console: "listjob [playerName]"
+
+## Extra buttons to add to the advert board.
+## command-console is run on the console and replaces "[playerName]" with the name of the clicker.
+## icon-item-model optionally sets the item's namespaced item-model component.
+## icon-custom-model-data accepts either a number or a quoted string.
+## Lists may mix both types. Numeric placeholder results are stored as numbers.
+advert-board-extra-buttons:
+    gui:
+        slot: 0
+        name: ""
+        description: ""
+        icon-material: "jigsaw"
+        icon-item-model: "lom:jobboard"
+        icon-custom-model-data: "people"
+    manage-adverts:
+        slot: 6
+        name: "&aManage Adverts"
+        description: "&eManage your service adverts."
+        icon-material: "jigsaw"
+        icon-item-model: "lom:icons/grayscale/agilecowpoke"
+        command-console: "manageadverts [playerName]"
+    invitations:
+        slot: 7
+        name: "&aInvitations"
+        description: "&eView your received invitations."
+        icon-material: "jigsaw"
+        icon-item-model: "lom:icons/grayscale/agilityfocus"
+        command-console: "invitations [playerName]"
+    list-advert:
+        slot: 8
+        name: "&aPost New Advert"
+        description: "&ePost a new service advert."
+        icon-material: "jigsaw"
+        icon-item-model: "lom:icons/grayscale/aerialdodge"
+        command-console: "listadvert [playerName]"
+
+## Different categories that a job can have. This is used to set icons for various displays.
+## icon-item-model optionally sets the item's namespaced item-model component.
+## icon-custom-model-data accepts a number, quoted string, or a list containing either type.
+## Numeric placeholder results are stored as numbers.
+job-categories:
+    aid_request:
+        name: "Aid Request"
+        description: "A fellow citizens requires assistance."
+        icon-material: "jigsaw"
+        icon-item-model: "lom:icons/grayscale/1111"
+        dynmap-map-icon: "building"
+        discord-embed-icon: "https://static.wikia.nocookie.net/minecraft_gamepedia/images/e/e6/Site-logo.png"
+        item-display-brightness:
+            block: 15
+            sky: 15
+        item-display-transformation:
+            left-rotation: 0,0,0,1
+            right-rotation: 0,0,0,1
+            translation: 0.0,0.0,0.0
+            scale: 0.10,0.10,0.10
+    service:
+        name: "Service Industry"
+        description: "An establishment is currently open in this area."
+        icon-material: "jigsaw"
+        icon-item-model: "lom:icons/grayscale/aerialdodge"
+        dynmap-map-icon: "building"
+        discord-embed-icon: "https://static.wikia.nocookie.net/minecraft_gamepedia/images/e/e6/Site-logo.png"
+        item-display-brightness:
+            block: 15
+            sky: 15
+        item-display-transformation:
+            left-rotation: 0,0,0,1
+            right-rotation: 0,0,0,1
+            translation: 0.0,0.0,0.0
+            scale: 0.10,0.10,0.10
+    event:
+        name: "Special Event"
+        description: "A special event is being hosted!"
+        icon-material: "jigsaw"
+        icon-item-model: "lom:icons/grayscale/agilecowpoke"
+        dynmap-map-icon: "building"
+        discord-embed-icon: "https://static.wikia.nocookie.net/minecraft_gamepedia/images/e/e6/Site-logo.png"
+        item-display-brightness:
+            block: 15
+            sky: 15
+        item-display-transformation:
+            left-rotation: 0,0,0,1
+            right-rotation: 0,0,0,1
+            translation: 0.0,0.0,0.0
+            scale: 0.10,0.10,0.10
+    delivery:
+        name: "Delivery Request"
+        description: "A fellow citizen is looking for something specific."
+        icon-material: "jigsaw"
+        icon-item-model: "lom:icons/grayscale/agilityfocus"
+        dynmap-map-icon: "building"
+        discord-embed-icon: "https://static.wikia.nocookie.net/minecraft_gamepedia/images/e/e6/Site-logo.png"
+        item-display-brightness:
+            block: 15
+            sky: 15
+        item-display-transformation:
+            left-rotation: 0,0,0,1
+            right-rotation: 0,0,0,1
+            translation: 0.0,0.0,0.0
+            scale: 0.10,0.10,0.10
+    store:
+        name: "Store"
+        description: "A store is currently open in this area."
+        icon-material: "jigsaw"
+        icon-item-model: "lom:icons/grayscale/airtime"
+        dynmap-map-icon: "building"
+        discord-embed-icon: "https://static.wikia.nocookie.net/minecraft_gamepedia/images/e/e6/Site-logo.png"
+        duration-override: 999999999999999999
+        item-display-brightness:
+            block: 15
+            sky: 15
+        item-display-transformation:
+            left-rotation: 0,0,0,1
+            right-rotation: 0,0,0,1
+            translation: 0.0,0.0,0.0
+            scale: 0.10,0.10,0.10
+
+## Advert categories. icon-item-model sets the icon's item model on icon-material.
+## (A legacy integer icon-custom-model-data is still read and converted to the item model it maps to.)
+advert-categories:
+    medical:
+        name: "Medical"
+        description: "Physical and mental health services."
+        icon-material: "jigsaw"
+        icon-item-model: "lom:icons/grayscale/1111"
+
+## Icons players can pick for an advert: carrier material -> list of item-model ids.
+## (Legacy integer entries such as 5 or "2001-2024" are still read and converted for that carrier material.)
+advert-icons:
+    red_stained_glass_pane:
+        - "lom:icons/jobboard/bluefist"
+        - "lom:icons/jobboard/blueharp"
+        - "lom:icons/jobboard/bluemagic"
+        - "lom:icons/jobboard/bluestaff"
+        - "lom:icons/jobboard/blueswords"
+        - "lom:icons/jobboard/goldswords"
+        - "lom:icons/jobboard/grayaxe"
+        - "lom:icons/jobboard/graygear"
+        - "lom:icons/jobboard/greenarchery"
+        - "lom:icons/jobboard/greendemon"
+        - "lom:icons/jobboard/greenharp"
+        - "lom:icons/jobboard/greenheal"
+        - "lom:icons/jobboard/greenstaff"
+        - "lom:icons/jobboard/pinkflower"
+        - "lom:icons/jobboard/purplefist"
+        - "lom:icons/jobboard/purplemagic"
+        - "lom:icons/jobboard/redaxe"
+        - "lom:icons/jobboard/reddemon"
+        - "lom:icons/jobboard/redflower"
+        - "lom:icons/jobboard/redgear"
+        - "lom:icons/jobboard/wingedhelmet"
+        - "lom:icons/jobboard/yellowarchery"
+        - "lom:icons/jobboard/yellowheal"
+        - "lom:icons/jobboard/yellowswords"
+
+## Title of the job board start screen (/jobboard, or right-clicking a board). The lom:jobboard picture fills the screen.
+menu-title: ""
+
+## The "Choose a Category" screen players post a job from: /listjob without a category (as the "Post New Job" button
+## runs it). Clicking a category opens the name/description dialog for a job at the player's location.
+## categories: job category id -> slot (0-53), and optionally icon-item-model (defaults to the category's icon), name
+## and lore (default to the category's name and description; lore: [] shows none). Categories not listed here fill the free slots in config
+## order. The material's own tooltip lines (attributes etc.) are hidden; name and lore show. history: the button that opens the player's job history; the
+## re-listed job lasts history.duration-millis. Players who already have a job listed get already-listed-message instead.
+job-category-picker:
+    title: "        &aChoose a Category"
+    duration-millis: 5400000
+    already-listed-message: "&4You already have a job listed. Use /unlistjob to remove that listing."
+    # Added to the lore of categories with a duration-override: duration-lore up to 24 hours (%duration% reads like
+    # "1 hour 30 minutes"), restart-lore above that.
+    duration-lore: "&7Lasts %duration%"
+    restart-lore: "&7Until server restart"
+    categories:
+        quest_request:
+            slot: 0
+            icon-item-model: "lom:icons/map/map-quest"
+            name: "&6Quest"
+            lore: []
+        tavern:
+            slot: 1
+            icon-item-model: "lom:icons/map/map-beer"
+            name: "&6Tavern"
+            lore: []
+        fishing_spot:
+            slot: 2
+            icon-item-model: "lom:icons/map/map-fishing"
+            name: "&6Fishing Spot"
+            lore: []
+        blacksmith:
+            slot: 3
+            icon-item-model: "lom:icons/map/hammer_icon"
+            name: "&6Blacksmith"
+            lore: []
+        store:
+            slot: 4
+            icon-item-model: "lom:icons/map/chest_icon"
+            name: "&6Shop Open"
+            lore: []
+        rare_merchant:
+            slot: 5
+            icon-item-model: "lom:icons/map/jewels_icon"
+            name: "&6Rare Merchant"
+            lore: []
+        holy_event:
+            slot: 6
+            icon-item-model: "lom:icons/map/map-holy"
+            name: "&6Holy Event"
+            lore: []
+        demon_gathering:
+            slot: 7
+            icon-item-model: "lom:icons/map/map-demon"
+            name: "&6Demon Gathering"
+            lore: []
+        combat:
+            slot: 8
+            icon-item-model: "lom:icons/map/map-combat"
+            name: "&6Combat Training"
+            lore: []
+        light_event:
+            slot: 9
+            icon-item-model: "lom:icons/map/light_icon"
+            name: "&6Light Ritual"
+            lore: []
+        dark_event:
+            slot: 10
+            icon-item-model: "lom:icons/map/dark_icon"
+            name: "&6Darkness Ritual"
+            lore: []
+        fire_event:
+            slot: 11
+            icon-item-model: "lom:icons/map/fire_icon"
+            name: "&6Fire Gathering"
+            lore: []
+        water_event:
+            slot: 12
+            icon-item-model: "lom:icons/map/water_icon"
+            name: "&6Water Event"
+            lore: []
+        arcane_event:
+            slot: 13
+            icon-item-model: "lom:icons/map/arcane_icon"
+            name: "&6Arcane Event"
+            lore: []
+        earth_event:
+            slot: 14
+            icon-item-model: "lom:icons/map/earth_icon"
+            name: "&6Earthen Ritual"
+            lore: []
+        mining:
+            slot: 16
+            icon-item-model: "lom:icons/map/pickaxe_icon"
+            name: "&6Mining Event"
+            lore: []
+        birthday:
+            slot: 17
+            icon-item-model: "lom:icons/map/map-birthday"
+            name: "&6Birthday"
+            lore: []
+    history:
+        slot: 26
+        icon-material: jigsaw
+        icon-item-model: "lom:icons/grayscale/giftoftime"
+        name: "&aJob Listing History"
+        lore:
+            - "&7Copy your recent job posting."
+        duration-millis: 1800000
+
+## What players see and hear at each step. Each step can have a chat "message", a "toast" (shows the job or advert
+## icon), "sounds" only that player hears, and a "waypoint" path style that points them at the job (SneakyUtils
+## Waypoints, which runs its waypoints.commands). Leave a key out to skip it. Every step gets %player% (who it plays to).
+## Toasts make one hidden advancement per distinct text, so keep player names out of toast text.
+effects:
+    # To every player in the job's world when a job is listed. %category%, %location% (database-location).
+    job-listed:
+        message: "&eA &3%category% &ewas listed in &3%location%&e."
+        toast: "&eA &3%category% &ewas listed in &3%location%&e."
+    # To the player sent to a job: whoever accepted a listed job, or an advertiser who accepted an invitation.
+    dispatched-self:
+        message: "&eJob accepted. Navigation started. &3`/cancelpath`&e to cancel."
+        waypoint: paladin
+    # Same, when the job's poster or the inviter is offline.
+    dispatched-self-offline:
+        message: "&4The navigation was started, but the player that listed this job is currently offline. &3`/cancelpath`&4 to cancel."
+        waypoint: paladin
+    # To a job's poster when someone accepts it. %accepter%.
+    job-dispatched-other:
+        message: "&eA player has accepted your job listing."
+        toast: "&eA player has accepted your job listing."
+    # To an advertiser when someone invites them through their advert.
+    invitation-received:
+        message: "&eYou have received an invitation. Use &3`/invitations`&e to check."
+        toast: "&eYou have received an invitation."
+    # To the inviter when the advertiser accepts their invitation. %advertiser%.
+    advert-dispatched-other:
+        message: "&eA player has accepted your advert invitation."
+        toast: "&eA player has accepted your advert invitation."
+    # When the job board start screen opens.
+    menu-open:
+        sounds:
+            - {sound: "lom:jobboardopen", volume: 0.5, pitch: 1.0}

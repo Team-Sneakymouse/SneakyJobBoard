@@ -10,6 +10,6 @@ Before implementing, read `<policy-root>/README.md`. It is the policy index and 
 Build commands, architecture facts and recorded local exceptions in this file are authoritative for this repository. Where this file and the policy require incompatible actions, say so before expanding the work. Running checks and writing tests are separate decisions: a source edit does not by itself require a new test.
 <!-- END TEAM-POLICY MANAGED BOOTSTRAP -->
 
-Architecture (2026-12-14): jobs are posted and shown only through the SneakyMobile Job Board app, and adverts only through its Yellow Pages app; both call this plugin by reflection (no commands, no chest menus); keep the names listed under "Phone contract" in README.md (`PhoneContractTest` guards them). Settings are hard-coded in `JobBoardSettings.kt`; there is no config.yml and the plugin writes nothing to its data folder. Adverts are keyed on the character (`util/Characters.kt`), jobs on the account name.
+SneakyMobile calls this plugin by reflection: keep the names listed under "Phone contract" in README.md (`PhoneContractTest` guards them). Adverts are keyed on the character (`util/Characters.kt`), jobs on the account name.
 
 When changing the database schema or triggers, read `docs/postgresql-migration.md` and `docs/specs/sneakydb-migrations.md`; DDL lives only in `src/resources/db/migrations/`.

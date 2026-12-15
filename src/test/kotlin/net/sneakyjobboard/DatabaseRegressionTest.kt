@@ -4,8 +4,11 @@ import net.sneakyjobboard.advert.Advert
 import net.sneakyjobboard.advert.AdvertManager
 import net.sneakyjobboard.advert.AdvertCategoryManager
 import net.sneakyjobboard.job.*
+import net.sneakyjobboard.jobboard.JobBoardManager
 import org.bukkit.*
 import org.bukkit.entity.Player
+import org.bukkit.configuration.file.YamlConfiguration
+import org.bukkit.inventory.Inventory
 import org.bukkit.scheduler.*
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
@@ -26,6 +29,7 @@ class DatabaseRegressionTest {
     }
     private fun fixture(port: Int = 25565, test: (Fixture) -> Unit) {
         val plugin = mock(SneakyJobBoard::class.java)
+        `when`(plugin.config).thenReturn(YamlConfiguration())
         `when`(plugin.namespace()).thenReturn("sneakyjobboard")
         `when`(plugin.logger).thenReturn(java.util.logging.Logger.getAnonymousLogger())
         val field = SneakyJobBoard::class.java.getDeclaredField("instance").apply { isAccessible = true }
@@ -39,6 +43,7 @@ class DatabaseRegressionTest {
         `when`(store.port).thenReturn(port)
         `when`(store.whenReady()).thenReturn(CompletableFuture.completedFuture(null))
         `when`(store.reconcile(anyLong())).thenReturn(CompletableFuture.completedFuture(emptyList()))
+        `when`(store.history(anyString())).thenReturn(CompletableFuture.completedFuture(emptyList()))
         `when`(store.adverts(anyString())).thenReturn(CompletableFuture.completedFuture(emptyList()))
         `when`(store.update(anyString(), anyString(), anyMap<String, Any>())).thenReturn(CompletableFuture.completedFuture(1))
         `when`(store.insert(anyString(), anyString(), anyMap<String, Any>(), nullable(CompletableFuture::class.java) as CompletableFuture<String>?)).thenReturn(CompletableFuture.completedFuture(emptyList()))
@@ -47,8 +52,10 @@ class DatabaseRegressionTest {
         `when`(category.discordEmbedIcon).thenReturn("https://example.com/icon.png")
         val categories = mock(JobCategoryManager::class.java)
         `when`(categories.getJobCategories()).thenReturn(mutableMapOf("category" to category))
+        val boards = mock(JobBoardManager::class.java)
+        `when`(boards.jobBoards).thenReturn(mutableListOf())
         val jobs = JobManager(); val adverts = AdvertManager()
-        for ((name, value) in listOf("jobCategoryManager" to categories, "jobManager" to jobs, "advertManager" to adverts, "advertCategoryManager" to mock(AdvertCategoryManager::class.java))) {
+        for ((name, value) in listOf("jobCategoryManager" to categories, "jobManager" to jobs, "jobBoardManager" to boards, "advertManager" to adverts, "advertCategoryManager" to mock(AdvertCategoryManager::class.java))) {
             SneakyJobBoard::class.java.getDeclaredField(name).apply { isAccessible = true }.set(plugin, value)
         }
         val tasks = mutableListOf<Runnable>(); val scheduler = mock(BukkitScheduler::class.java)
@@ -103,6 +110,35 @@ class DatabaseRegressionTest {
         val active = mock(Job::class.java); `when`(active.uuid).thenReturn("uuid-current")
         f.jobs.jobs["uuid-current"] = active; f.drain()
         assertSame(active, f.jobs.jobs["uuid-current"])
+    }
+
+    @ParameterizedTest @ValueSource(ints = [25565, 25642])
+    fun `history excludes foreign rows before deduplication and the nine unique limit`(port: Int) = fixture(port) { f ->
+        fun row(name: String, owner: Number) = mapOf<String, Any?>("serverPort" to owner, "category" to "category", "name" to name, "description" to "description", "tracking" to true)
+        val rows = listOf(mapOf<String, Any?>("serverPort" to 0), emptyMap(), row("shared", 1), row("fractional", port + 0.5)) +
+            (1..12).map { row("foreign-$it", 1) } + listOf(row("shared", port), row("shared", port)) + (1..10).map { row("owned-$it", port) }
+        `when`(f.store.history("Poster")).thenReturn(CompletableFuture.completedFuture(rows))
+        val displayed = mutableListOf<Job>()
+        val inventory = mock(Inventory::class.java)
+        mockConstruction(JobHistoryInventoryHolder::class.java) { holder, context ->
+            @Suppress("UNCHECKED_CAST") displayed.addAll(context.arguments()[0] as List<Job>)
+            `when`(holder.inventory).thenReturn(inventory)
+        }.use {
+            f.database.getJobHistory(f.player, 123456L)
+            assertTrue(displayed.isEmpty()); f.drain()
+            assertEquals(listOf("shared") + (1..8).map { "owned-$it" }, displayed.map { it.name })
+            assertTrue(displayed.all { it.durationMillis == 123456L && it.tracking && !it.persist && it.recordID.isEmpty() })
+            verify(f.player).openInventory(inventory)
+        }
+    }
+
+    @Test fun `history callbacks cannot reopen inventory after logout or shutdown`() = fixture { f ->
+        f.database.getJobHistory(f.player, 1L)
+        `when`(f.player.isOnline).thenReturn(false)
+        f.drain(); verify(f.player, never()).openInventory(any(Inventory::class.java))
+        `when`(f.player.isOnline).thenReturn(true)
+        f.database.getJobHistory(f.player, 1L); f.database.close(); f.drain()
+        verify(f.player, never()).openInventory(any(Inventory::class.java))
     }
 
     @ParameterizedTest @ValueSource(ints = [25565, 25642])
@@ -215,6 +251,16 @@ class DatabaseRegressionTest {
         verify(f.store, never()).update(anyString(), anyString(), anyMap<String, Any>())
     }
 
+    @Test fun `history stops converting rows after nine unique entries`() = fixture { f ->
+        val rows = (1..9).map { mapOf<String, Any?>("serverPort" to 25565, "category" to "category", "name" to "job$it", "description" to "desc", "tracking" to false) } +
+            object : AbstractMap<String, Any?>() { override val entries: Set<Map.Entry<String, Any?>> get() = error("Old history must not be converted on the game thread") }
+        `when`(f.store.history("Poster")).thenReturn(CompletableFuture.completedFuture(rows))
+        mockConstruction(JobHistoryInventoryHolder::class.java) { holder, _ -> `when`(holder.inventory).thenReturn(mock(Inventory::class.java)) }.use {
+            f.database.getJobHistory(f.player, 1L); f.drain()
+            verify(f.player).openInventory(any(Inventory::class.java))
+        }
+    }
+
     @Test fun `shutdown cleanup remains local for ephemeral and persistent jobs`() = fixture { f ->
         val ephemeral = mock(Job::class.java); val persistent = mock(Job::class.java)
         `when`(persistent.persist).thenReturn(true)
@@ -265,11 +311,20 @@ class DatabaseRegressionTest {
             assertEquals("character-a", advert.characterUuid)
             f.adverts.list(advert, false)
             play("character-b")
-            // The phone's actions (Yellow Pages) refuse it.
-            assertNotNull(f.adverts.setEnabled(f.player, "mine", false))
-            assertNotNull(f.adverts.delete(f.player, "mine"))
-            assertNotNull(f.adverts.edit(f.player, "mine", "Name", "Text"))
-            assertNotNull(f.adverts.setIcon(f.player, "mine", 0))
+            fun click(target: Advert, type: org.bukkit.event.inventory.ClickType) {
+                val holder = mock(net.sneakyjobboard.advert.AdvertManagementInterface::class.java)
+                val inventory = mock(org.bukkit.inventory.Inventory::class.java); `when`(inventory.holder).thenReturn(holder)
+                val item = mock(org.bukkit.inventory.ItemStack::class.java, RETURNS_DEEP_STUBS)
+                `when`(item.itemMeta.persistentDataContainer.get(f.adverts.IDKEY, org.bukkit.persistence.PersistentDataType.STRING)).thenReturn(target.uuid)
+                val event = mock(org.bukkit.event.inventory.InventoryClickEvent::class.java)
+                `when`(event.inventory).thenReturn(inventory); `when`(event.whoClicked).thenReturn(f.player)
+                `when`(event.currentItem).thenReturn(item); `when`(event.click).thenReturn(type)
+                mockConstruction(net.sneakyjobboard.advert.AdvertManagementInterface::class.java) { ui, _ ->
+                    `when`(ui.inventory).thenReturn(mock(org.bukkit.inventory.Inventory::class.java))
+                }.use { net.sneakyjobboard.advert.AdvertManagementListener().onInventoryClick(event) }
+            }
+            click(advert, org.bukkit.event.inventory.ClickType.LEFT)
+            click(advert, org.bukkit.event.inventory.ClickType.DROP)
             assertTrue(advert.enabled); assertFalse(advert.deleted)
             assertSame(advert, f.adverts.getAdvert("mine"))
             assertTrue(f.adverts.getAdvertsForPlayer(f.player).isEmpty())
@@ -277,7 +332,7 @@ class DatabaseRegressionTest {
             // A legacy advert (no character) stays manageable by this character.
             val legacy = Advert(null, f.player).apply { recordID = "legacy"; uuid = "legacy"; characterUuid = null }
             f.adverts.list(legacy, false)
-            assertNull(f.adverts.setEnabled(f.player, "legacy", false))
+            click(legacy, org.bukkit.event.inventory.ClickType.LEFT)
             assertFalse(legacy.enabled)
             verify(f.store).update(equal(JobBoardRepository.ADVERTS), equal("legacy"), argThat<Map<String, Any>> {
                 it["enabled"] == false && !it.containsKey(JobBoardRepository.ADVERT_CHARACTER)
@@ -295,16 +350,34 @@ class DatabaseRegressionTest {
         }
     }
 
-    @Test fun `phone posting checks text, icon and the per-character limit and refuses self invitations`() = fixture { f ->
+    @Test fun `phone actions refuse another character's advert`() = fixture { f ->
         withCharacter { play ->
+            f.adverts.list(Advert(null, f.player).apply { recordID = "mine"; uuid = "mine" }, false)
+            play("character-b")
+            assertNotNull(f.adverts.setEnabled(f.player, "mine", false))
+            assertNotNull(f.adverts.delete(f.player, "mine"))
+            assertNotNull(f.adverts.edit(f.player, "mine", "Name", "Text"))
+            assertNotNull(f.adverts.setIcon(f.player, "mine", 0))
+            verify(f.store, never()).update(anyString(), anyString(), anyMap<String, Any>())
+            play("character-a")
+            assertNull(f.adverts.setEnabled(f.player, "mine", false))
+            assertFalse(requireNotNull(f.adverts.getAdvert("mine")).enabled)
+        }
+    }
+
+    @Test fun `phone posting checks text, icon and the per-character limit and refuses self invitations`() = fixture { f ->
+        `when`(f.plugin.config).thenReturn(YamlConfiguration().apply { load(java.io.File("src/resources/config.yml")) })
+        val limit = AdvertManager.MAX_ADVERTS
+        withCharacter { play ->
+            assertEquals(24, f.adverts.getIcons().size)
             assertNotNull(f.adverts.post(f.player, null, 0, " ", "Text"))
             assertNotNull(f.adverts.post(f.player, null, 0, "a\nb", "Text"))
             assertNotNull(f.adverts.post(f.player, null, -1, "Name", "Text"))
             assertTrue(f.adverts.getAdvertsForPlayer(f.player).isEmpty())
-            repeat(JobBoardSettings.MAX_ADVERTS) { assertNull(f.adverts.post(f.player, null, it, "Name $it", "Text")) }
+            repeat(limit) { assertNull(f.adverts.post(f.player, null, it, "Name $it", "Text")) }
             assertNotNull(f.adverts.post(f.player, null, 0, "One too many", "Text"))
             val mine = f.adverts.getAdvertsForPlayer(f.player)
-            assertEquals(JobBoardSettings.MAX_ADVERTS, mine.size)
+            assertEquals(limit, mine.size)
             assertTrue(mine.all { it.characterUuid == "character-a" && it.iconModelId!!.startsWith("lom:icons/jobboard/") })
             // The account can't answer its own adverts, from any character.
             play("character-b")
@@ -314,5 +387,18 @@ class DatabaseRegressionTest {
             // The other character has its own limit.
             assertNull(f.adverts.post(f.player, null, 0, "Alt", "Text"))
         }
+    }
+
+    @Test fun `a job listed the way the phone does it appears on the map boards`() = fixture { f ->
+        val board = mock(net.sneakyjobboard.jobboard.JobBoard::class.java, RETURNS_DEEP_STUBS)
+        `when`(board.mapLocation.chunk.isLoaded).thenReturn(true)
+        val boards = SneakyJobBoard.getJobBoardManager()
+        `when`(boards.jobBoards).thenReturn(mutableListOf(board))
+        val category = SneakyJobBoard.getJobCategoryManager().getJobCategories().values.first()
+        val job = Job(category, f.player, f.player.location, 60000L, false, true, "Poster")
+        job.name = "Phone job"; job.startTime = System.currentTimeMillis()
+        f.jobs.list(job, false)
+        verify(board).spawnIcons(job)
+        assertTrue(f.jobs.getJobs().contains(job))
     }
 }

@@ -1,32 +1,22 @@
 # SneakyJobBoard
 
-The LoM2 job board backend. Jobs are shown, posted, accepted and taken down only in the **SneakyMobile Job Board app**
-(phone), which drives this plugin by reflection. The plugin owns the job data: categories, the live job list with
-expiry, PostgreSQL persistence (and through it Discord/phone delivery), startup restoration, dispatch effects and
-PlaceholderAPI placeholders. Player **adverts** and their invitations also live here; they are browsed, answered, posted
-and managed only in the **SneakyMobile Yellow Pages app**, the same way.
+A Paper plugin for the LoM2 job board, persistent jobs, job history, adverts and invitations.
 
-The in-world map boards, the `/jobboard` start screen, `/listjob`, `/unlistjob`, `/jobhistory` (with the job category
-picker and job history) and the Dynmap markers were retired on 2026-12-14.
+## Player feedback (no MagicSpells)
 
-## Commands
+SneakyJobBoard casts no MagicSpells spells. What used to be force-cast spells is now native:
 
-None. The advert chest menus (board, icon picker, edit, management, invitations) and their commands `/adverts`,
-`/listadvert`, `/manageadverts` and `/invitations` (with their `sneakyjobboard.command.*` permissions) were retired on
-2026-12-14 for the phone's Yellow Pages app.
-
-Placeholders: `%sneakyjobboard_listed_jobs%`, `%sneakyjobboard_listed_adverts%`.
-
-## Settings
-
-There is no config.yml (team rule). Every setting is hard-coded in
-[`JobBoardSettings.kt`](src/main/kotlin/net/sneakyjobboard/JobBoardSettings.kt), seeded from the live config of
-2026-12-14: job categories (in order), advert categories, advert icons, the advert limit (8 a character), effects (chat, toast,
-sound, waypoint per step), the poster/location display strings, the database schema and the invitation expiry. Change
-a value there and push; the plugin writes nothing to its data folder.
+| Was (forced cast) | Now |
+| --- | --- |
+| `jobboard-menu-default` (MenuSpell) | `JobBoardMenu`: the `lom:jobboard` start screen; left half opens places, right half people, bottom-right slot closes. Open sound is `effects.menu-open`, title is `menu-title` |
+| `jobboard-listed`, `jobboard-dispatch-self`, `jobboard-dispatch-self-offline`, `jobboard-dispatch-other`, `jobboard-invitation-received`, `advert-dispatch-other` | `effects.<step>` in config.yml (chat message, toast with the job/advert icon, sounds, waypoint), played by `JobBoardEffects`. Toasts and waypoints go through SneakyUtils `Toasts` and `Waypoints` |
+| `item-jobListing-menu-30/60/90` (category picker) | `JobCategoryPicker`, opened by `/listjob` without a category (point the "Post New Job" button at `listjob [playerName]`). Layout, icons, duration and the history button are `job-category-picker` in config.yml |
+| `jobboard-history-listing` (item cost) | Removed: listing a job no longer costs anything |
 
 ## Phone contract (do not break)
 
+The SneakyMobile Job Board and Yellow Pages apps work on the same jobs and adverts as the map boards, `/jobboard` and the
+advert menus: a job or advert posted in one place shows in the other. They drive this plugin by reflection.
 SneakyMobile's `integration/JobBoards.java` finds methods by **name and argument count**. Keep these names and shapes:
 
 - `SneakyJobBoard.Companion`: `getJobManager()`, `getJobCategoryManager()`, `getDatabaseManager()`
@@ -45,7 +35,7 @@ Yellow Pages (`integration/YellowPages.java`) uses, the same way:
 - `SneakyJobBoard.Companion`: `getAdvertManager()`, `getAdvertCategoryManager()`
 - `AdvertCategoryManager.getAdvertCategories()` (declared order); `AdvertCategory`: `getId`, `getName`, `getDescription`,
   `getIconModel` (`ItemModelDefinition.getItemModel`)
-- `AdvertManager`: `getAdverts()` (what the board shows), `getAdvertsForPlayer(Player)` (the character's own),
+- `AdvertManager`: `getAdverts()` (what the advert board shows), `getAdvertsForPlayer(Player)` (the character's own),
   `getIcons()` (`IconData.getItemModel`), `getActiveInvitationsForPlayer(Player)`, and the actions, each returning null
   when done or a reason to show: `post(player, categoryId?, iconIndex, name, description)`, `edit(player, uuid, name,
   description)`, `setIcon(player, uuid, iconIndex)`, `setCategory(player, uuid, categoryId?)`, `setEnabled(player, uuid,
@@ -65,34 +55,27 @@ Yellow Pages (`integration/YellowPages.java`) uses, the same way:
   while the poster plays that character. Adverts from before V003 have a NULL character and belong to every
   character of the account.
 
-## Player feedback (no MagicSpells)
-
-What used to be force-cast spells (`jobboard-listed`, `jobboard-dispatch-self`, `jobboard-dispatch-self-offline`,
-`jobboard-dispatch-other`, `jobboard-invitation-received`, `advert-dispatch-other`) is `JobBoardSettings.EFFECTS`,
-played by `JobBoardEffects` through SneakyUtils `Toasts` and `Waypoints`.
-
 ## PostgreSQL persistence
 
-Requires the **SneakyDB** Paper runtime (`sneakydb-api`, see `build.gradle.kts`). Connection credentials stay in
-SneakyDB. Schema changes are SneakyDB migrations in `src/resources/db/migrations/`; see
-[the migrations spec](docs/specs/sneakydb-migrations.md) and [the PostgreSQL runbook](docs/postgresql-migration.md).
+Requires the **SneakyDB** Paper runtime and published API `2026.10.26-fd4e29e90ad0`. Connection credentials stay in SneakyDB. The consumer JAR does not bundle its API, PostgreSQL driver or connection pool.
+
+See [the PostgreSQL migration/runbook](docs/postgresql-migration.md) before cutover, including operator-owned DDL/imports, trigger-based Discord/phone delivery, configuration migration, failure behavior and the in-game checklist. This repository does not execute a live migration or deploy services.
 
 ```text
-DatabaseManager (Paper-thread snapshots / fenced callbacks)
+DatabaseManager (Paper-thread snapshots / fenced UI callbacks)
   JobBoardRepository (readiness + read-only preflight + ordered parameterized SQL)
     SneakyDB -> lom.lom2_listed_jobs / lom.lom2_adverts
-      database triggers -> outbox -> hooks Discord/phone delivery
+      operator-installed database triggers -> hooks durable delivery
 ```
 
-All reads and updates use the **exact nonzero Paper backend listening port**, not the proxy port. Zero/NULL/missing
-port records remain unowned. Pre-boot ephemeral jobs and expired persistent jobs are ended during startup
-reconciliation; valid persistent jobs restore. Shutdown removes local state without database end writes.
+All reads and updates use the **exact nonzero Paper backend listening port**, not the proxy port. A defensive numeric ownership check precedes job restoration, history deduplication/limits and advert loading. Zero/NULL/missing-port legacy records remain unowned. Legacy adverts require explicit operator backend assignment before becoming visible. Shared backends must have distinct listening ports.
+
+Pre-boot ephemeral jobs and expired persistent jobs are ended during startup reconciliation; valid persistent jobs can restore on the current JVM boot as well. Shutdown removes local state without database end writes. History keeps the nine newest unique owned listings as fresh relisting templates. Adverts preserve categories, icons, edit/enable/soft-delete, invitations and dispatch, with the same ownership fencing as jobs.
 
 ## Build and tests
 
 ```sh
-./gradlew check
+./gradlew build --max-workers=1 -Dorg.gradle.jvmargs='-Xmx512m -XX:ActiveProcessorCount=2' -Pkotlin.compiler.execution.strategy=in-process
 ```
 
-`./gradlew postgresTest` applies the migrations to a PostgreSQL in Docker (Testcontainers). Automated tests mock
-SneakyDB and Bukkit; they do not establish live database permissions, Paper loading or Discord/phone delivery.
+Automated tests mock SneakyDB and Bukkit boundaries and exercise real repository SQL and manager/UI logic. They do not establish live database permissions, Paper loading or Discord/phone delivery.

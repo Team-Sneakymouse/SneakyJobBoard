@@ -1,7 +1,5 @@
 # Native text input dialogs
 
-> **2026-12-14:** `/listjob`, `/unlistjob` and the job dialog were removed; jobs are posted from the SneakyMobile phone app. The job parts below are history. Later the same day the advert dialogs, icon selector and menus went too (`TextInputDialogs` removed): adverts are posted and edited in SneakyMobile's Yellow Pages app, which asks for the text in its own dialog; `AdvertManager.textProblem` keeps the 1–128 / 1–4096 / no-control-character checks and `post` the eight-advert limit. Everything below is history.
-
 ## Behavior
 
 - `/listjob` without explicit text opens one dialog with Name and multiline Description, Submit and Cancel.

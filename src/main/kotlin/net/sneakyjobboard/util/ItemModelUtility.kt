@@ -4,6 +4,7 @@ import me.clip.placeholderapi.PlaceholderAPI
 import net.sneakyjobboard.SneakyJobBoard
 import org.bukkit.Material
 import org.bukkit.NamespacedKey
+import org.bukkit.configuration.ConfigurationSection
 import org.bukkit.entity.Player
 import org.bukkit.inventory.meta.ItemMeta
 
@@ -29,6 +30,40 @@ object ItemModelUtility {
             ),
             null
         )
+    }
+
+    /** Applies optional item-model and custom-model-data values from a configured button. */
+    fun applyConfiguredModel(meta: ItemMeta, section: ConfigurationSection, key: String, player: Player) {
+        applyModel(meta, readConfiguredModel(section, key), player)
+    }
+
+    /** Reads an optional item model and scalar or list custom-model-data definition. */
+    fun readConfiguredModel(section: ConfigurationSection, key: String): ItemModelDefinition {
+        val source = "${section.currentPath}.$key"
+        val itemModel = section.getString("$key.icon-item-model")
+            ?.takeIf { it.isNotBlank() }
+            ?.let { parseItemModel(it, source) }
+
+        val configuredData = section.get("$key.icon-custom-model-data")
+        val configuredValues = when (configuredData) {
+            null -> emptyList()
+            is List<*> -> configuredData
+            else -> listOf(configuredData)
+        }
+        val values = configuredValues.mapNotNull { configuredValue ->
+            when (configuredValue) {
+                is Number -> ConfiguredCustomModelData.Number(configuredValue.toFloat())
+                is String -> ConfiguredCustomModelData.String(configuredValue)
+                else -> {
+                    SneakyJobBoard.log(
+                        "Invalid icon-custom-model-data entry at $source: expected a number or string"
+                    )
+                    null
+                }
+            }
+        }
+
+        return ItemModelDefinition(itemModel, values)
     }
 
     /** Applies a previously parsed item model, resolving placeholders for the supplied player. */
@@ -88,7 +123,7 @@ object ItemModelUtility {
     fun parseItemModel(configuredItemModel: String, source: String): NamespacedKey? {
         val itemModel = runCatching { NamespacedKey.fromString(configuredItemModel) }.getOrNull()
         if (itemModel == null) {
-            SneakyJobBoard.log("Invalid item model '$configuredItemModel' at $source")
+            SneakyJobBoard.log("Invalid icon-item-model '$configuredItemModel' at $source")
         }
         return itemModel
     }

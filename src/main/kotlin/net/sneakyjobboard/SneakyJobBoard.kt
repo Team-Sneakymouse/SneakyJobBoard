@@ -1,9 +1,18 @@
 package net.sneakyjobboard
 
+import net.sneakyjobboard.dialog.TextInputDialogs
+import net.sneakyjobboard.commands.*
 import net.sneakyjobboard.job.JobCategoryManager
+import net.sneakyjobboard.job.JobHistoryInventoryListener
 import net.sneakyjobboard.job.JobManager
 import net.sneakyjobboard.advert.AdvertCategoryManager
 import net.sneakyjobboard.advert.AdvertManager
+import net.sneakyjobboard.advert.AdvertBoardListener
+import net.sneakyjobboard.advert.AdvertIconSelectorListener
+import net.sneakyjobboard.advert.AdvertInvitationListener
+import net.sneakyjobboard.advert.AdvertManagementListener
+import net.sneakyjobboard.advert.AdvertEditListener
+import net.sneakyjobboard.jobboard.*
 import com.sneakydb.SneakyDBProvider
 import org.bukkit.Bukkit
 import org.bukkit.event.EventHandler
@@ -11,21 +20,27 @@ import org.bukkit.event.Listener
 import org.bukkit.event.server.PluginDisableEvent
 import org.bukkit.permissions.Permission
 import org.bukkit.plugin.java.JavaPlugin
+import org.dynmap.DynmapAPI
+import org.dynmap.markers.MarkerAPI
+import java.io.File
 
 /**
  * Main plugin class for SneakyJobBoard.
- * Jobs are shown and posted only through the SneakyMobile Job Board app, and adverts only through its Yellow Pages app;
- * both reach this plugin by reflection through the companion's getters (see README "Phone contract"). Settings are hard-coded in [JobBoardSettings]; the plugin
- * writes nothing to its data folder.
+ * Handles plugin initialization, manager setup, and provides global access to core components.
  */
 class SneakyJobBoard : JavaPlugin(), Listener {
 
     private lateinit var jobCategoryManager: JobCategoryManager
+    private lateinit var jobBoardManager: JobBoardManager
     private lateinit var jobManager: JobManager
     private lateinit var databaseManager: DatabaseManager
     private lateinit var advertCategoryManager: AdvertCategoryManager
     private lateinit var advertManager: AdvertManager
     var papiActive = false
+    var markerAPI: MarkerAPI? = null
+    val jobBoardUpdater = JobBoardUpdater()
+    private val jobBoardMaintenance = JobBoardMaintenance()
+    private val trackingJobsUpdater = TrackingJobsUpdater()
 
     /**
      * Initializes the plugin instance during server load.
@@ -36,13 +51,23 @@ class SneakyJobBoard : JavaPlugin(), Listener {
 
     /**
      * Performs plugin setup on enable:
-     * - Initializes managers and starts the database migration
-     * - Registers the listeners (no commands: jobs and adverts are phone apps)
+     * - Initializes managers
+     * - Registers commands and listeners
      * - Sets up permissions
-     * - Integrates with PlaceholderAPI if available
+     * - Starts scheduled tasks
+     * - Integrates with PlaceholderAPI and Dynmap if available
      */
     override fun onEnable() {
+        TriggersCompatibility.problem()?.let { problem ->
+            logger.severe("$problem. Disabling SneakyJobBoard.")
+            server.pluginManager.disablePlugin(this)
+            return
+        }
+
+        saveDefaultConfig()
+
         jobCategoryManager = JobCategoryManager()
+        jobBoardManager = JobBoardManager()
         jobManager = JobManager()
         val migration = try {
             SneakyDBProvider.getApi().migrate(IDENTIFIER, SneakyJobBoard::class.java)
@@ -61,17 +86,50 @@ class SneakyJobBoard : JavaPlugin(), Listener {
         advertCategoryManager = AdvertCategoryManager()
         advertManager = AdvertManager()
 
+        server.commandMap.register(IDENTIFIER, CommandListJob())
+        server.commandMap.register(IDENTIFIER, CommandJobBoard())
+        server.commandMap.register(IDENTIFIER, CommandUnlistJob())
+        server.commandMap.register(IDENTIFIER, CommandJobHistory())
+        server.commandMap.register(IDENTIFIER, CommandListAdvert())
+        server.commandMap.register(IDENTIFIER, CommandInvitations())
+        server.commandMap.register(IDENTIFIER, CommandManageAdverts())
+
         server.pluginManager.registerEvents(jobManager, this)
         server.pluginManager.registerEvents(PluginListener(this), this)
+        server.pluginManager.registerEvents(JobInventoryListener(), this)
+        server.pluginManager.registerEvents(JobHistoryInventoryListener(), this)
+        server.pluginManager.registerEvents(JobBoardListener(), this)
+        server.pluginManager.registerEvents(JobBoardMenuListener(), this)
+        server.pluginManager.registerEvents(net.sneakyjobboard.job.JobCategoryPickerListener(), this)
+        server.pluginManager.registerEvents(AdvertBoardListener(), this)
+        server.pluginManager.registerEvents(AdvertIconSelectorListener(), this)
+        server.pluginManager.registerEvents(AdvertInvitationListener(), this)
         server.pluginManager.registerEvents(advertManager, this)
+        server.pluginManager.registerEvents(AdvertManagementListener(), this)
+        server.pluginManager.registerEvents(AdvertEditListener(), this)
+        server.pluginManager.registerEvents(TextInputDialogs, this)
+        server.pluginManager.registerEvents(jobBoardUpdater, this)
 
         server.pluginManager.addPermission(Permission("$IDENTIFIER.*"))
         server.pluginManager.addPermission(Permission("$IDENTIFIER.admin"))
+        server.pluginManager.addPermission(Permission("$IDENTIFIER.command.*"))
+
+        jobBoardUpdater.start(this, jobBoardManager.jobBoards)
+        jobBoardMaintenance.runTaskTimer(this, 0L, 100L)
+        trackingJobsUpdater.runTaskTimer(
+            this, 0L, getConfig().getLong("tracking-jobs-update-interval")
+        )
 
         val papiPlugin = Bukkit.getServer().pluginManager.getPlugin("PlaceholderAPI")
         if (papiPlugin != null && papiPlugin.isEnabled) {
             papiActive = true
             Placeholders().register()
+        }
+
+        val dynmapPlugin = Bukkit.getServer().pluginManager.getPlugin("dynmap")
+        if (dynmapPlugin != null && dynmapPlugin.isEnabled) {
+            val dynmapAPI = (dynmapPlugin as DynmapAPI)
+            markerAPI = dynmapAPI.markerAPI
         }
     }
 
@@ -90,6 +148,14 @@ class SneakyJobBoard : JavaPlugin(), Listener {
         }
 
         /**
+         * Gets the plugin's configuration file.
+         * @return The config.yml file
+         */
+        fun getConfigFile(): File {
+            return File(instance.dataFolder, "config.yml")
+        }
+
+        /**
          * Gets the plugin instance.
          * @return The SneakyJobBoard plugin instance
          */
@@ -99,6 +165,10 @@ class SneakyJobBoard : JavaPlugin(), Listener {
 
         fun getJobCategoryManager(): JobCategoryManager {
             return instance.jobCategoryManager
+        }
+
+        fun getJobBoardManager(): JobBoardManager {
+            return instance.jobBoardManager
         }
 
         fun getJobManager(): JobManager {
@@ -119,6 +189,10 @@ class SneakyJobBoard : JavaPlugin(), Listener {
 
         fun isPapiActive(): Boolean {
             return instance.papiActive
+        }
+
+        fun isDynmapActive(): Boolean {
+            return instance.markerAPI != null
         }
     }
 }

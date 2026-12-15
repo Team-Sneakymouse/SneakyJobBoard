@@ -3,10 +3,12 @@ package net.sneakyjobboard
 import net.sneakyjobboard.job.Job
 import net.sneakyjobboard.job.JobCategoryManager
 import net.sneakyjobboard.util.ConfiguredCustomModelData
-import org.bukkit.Material
 import org.bukkit.entity.Player
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.`when`
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -59,35 +61,39 @@ class PhoneContractTest {
         assertTrue(methods(net.sneakyjobboard.advert.Advert::class.java).containsAll(setOf(
             "getUuid" to 0, "getName" to 0, "getDescription" to 0, "getCategory" to 0, "getPosterString" to 0,
             "getIconModelId" to 0, "getEnabled" to 0, "isOwnedBy" to 1)))
-        assertTrue(methods(net.sneakyjobboard.advert.IconData::class.java).contains("getItemModel" to 0))
+        assertTrue(methods(net.sneakyjobboard.advert.AdvertIconSelector.IconData::class.java).contains("getItemModel" to 0))
         assertTrue(methods(net.sneakyjobboard.advert.Invitation::class.java).containsAll(setOf(
             "getId" to 0, "getAdvert" to 0, "getInviterString" to 0, "getLocationName" to 0, "getLeftMillis" to 0)))
-        assertEquals(300000L, JobBoardSettings.INVITATION_EXPIRE_MILLIS)
-        assertEquals(24, net.sneakyjobboard.advert.AdvertIcons.all.size)
     }
 
-    @Test fun `job categories keep the live order, stamps and overrides`() {
-        val categories = JobCategoryManager().getJobCategories()
-        assertTrue(categories is LinkedHashMap)
-        assertEquals(listOf("quest_request", "tavern", "fishing_spot", "store", "blacksmith", "rare_merchant", "holy_event",
-            "demon_gathering", "combat", "birthday", "arcane_event", "dark_event", "earth_event", "fire_event", "light_event",
-            "water_event", "mining"), categories.keys.toList())
-        val quest = categories.getValue("quest_request")
-        assertEquals("Quest Request", quest.name)
-        assertEquals(Material.JIGSAW, quest.iconMaterial)
-        assertEquals("lom:jobboard", quest.iconModel.itemModel.toString())
-        assertEquals(ConfiguredCustomModelData.String("quest"), quest.iconModel.customModelData.first())
-        assertEquals(999999999999999999L, categories.getValue("store").durationOverrideMillis)
-        assertEquals(1, categories.values.count { it.durationOverrideMillis != null })
-        assertTrue(categories.values.all { it.discordEmbedIcon.startsWith("https://") })
-    }
-
-    @Test fun `no config file is bundled or read`() {
-        assertFalse(Files.exists(Path.of("src/resources/config.yml")))
-        val sources = Files.walk(Path.of("src/main/kotlin")).use { paths ->
-            paths.filter { it.toString().endsWith(".kt") }.map { Files.readString(it) }.toList()
-        }
-        for (forbidden in listOf("saveDefaultConfig", "getConfig()", ".config.", "dataFolder", "saveResource"))
-            assertTrue(sources.none { it.contains(forbidden) }, forbidden)
+    @Test fun `job categories keep the config order, stamps and overrides`(@TempDir data: Path) {
+        Files.writeString(data.resolve("config.yml"), """
+            job-categories:
+                quest_request:
+                    name: "Quest Request"
+                    icon-material: "jigsaw"
+                    icon-item-model: "lom:jobboard"
+                    icon-custom-model-data: "quest"
+                store:
+                    icon-material: "jigsaw"
+                    duration-override: 999999999999999999
+                arcane_event:
+                    icon-material: "jigsaw"
+        """.trimIndent())
+        val plugin = mock(SneakyJobBoard::class.java)
+        `when`(plugin.dataFolder).thenReturn(data.toFile())
+        `when`(plugin.logger).thenReturn(java.util.logging.Logger.getAnonymousLogger())
+        val instance = SneakyJobBoard::class.java.getDeclaredField("instance").apply { isAccessible = true }
+        val previous = instance.get(null); instance.set(null, plugin)
+        try {
+            val categories = JobCategoryManager().getJobCategories()
+            assertTrue(categories is LinkedHashMap)
+            assertEquals(listOf("quest_request", "store", "arcane_event"), categories.keys.toList())
+            val quest = categories.getValue("quest_request")
+            assertEquals("Quest Request", quest.name)
+            assertEquals("lom:jobboard", quest.iconModel.itemModel.toString())
+            assertEquals(ConfiguredCustomModelData.String("quest"), quest.iconModel.customModelData.first())
+            assertEquals(listOf(null, 999999999999999999L, null), categories.values.map { it.durationOverrideMillis })
+        } finally { instance.set(null, previous) }
     }
 }
